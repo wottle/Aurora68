@@ -438,7 +438,7 @@ int lisaSonyImage(uint8_t *file, uint32_t size, uint8_t **data, uint8_t **tags)
         uint32_t tsize = ((uint32_t)file[68] << 24) | ((uint32_t)file[69] << 16) | ((uint32_t)file[70] << 8) | file[71];
 
         if ((dsize == 409600 || dsize == 819200) && file[82] == 0x01 && file[83] == 0x00 &&
-            84 + dsize + tsize <= size) {
+            84u + (uint64_t)dsize + tsize <= size) {     /* in 64 bits: a header's sizes must not wrap */
             *data = file + 84;
             *tags = tsize >= dsize / 512 * 12 ? file + 84 + dsize : 0;
             return (int)(dsize / 409600);

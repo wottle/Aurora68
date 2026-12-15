@@ -426,11 +426,12 @@ void lisaCardStop(struct LisaMachine *m);
  * (lisaCardIdle's and those LisaTCP's call drives) carries what waits for the card and the room in a ring of
  * LISA_SERIALB_TO_LISA bytes for its answer, takes the answer, and serves the card's M: operation: an image of at
  * most media_max bytes is collected in media_mem and, if it is a DiskCopy 4.2 image the Sony drive can use and no
- * diskette is in, put in the drive (writable, in memory only). Bytes wait while either ring holds some, and the
- * card is then given a turn at every lisaCardIdle. While a Lisa program holds the card itself (lisacard.h), Serial
- * B's bytes are lost. lisaSerialTick, as often as lisaCardIdle or more, with the host's clock in microseconds:
- * the ring's bytes into channel B's receiver at 9600 baud (the k-th byte of a run no sooner than k * 1042 us after
- * the first; at most one each call), never into a full FIFO. */
+ * diskette is in, put in the drive (writable, in memory only); with media_max below LISA_MEDIA_MIN every image is
+ * refused (E_SIZE). While serialb_fujinet is 0 an op the card left is answered E_BUSY and not carried out. Bytes
+ * wait while either ring holds some, and the card is then given a turn at every lisaCardIdle. While a Lisa program
+ * holds the card itself (lisacard.h), Serial B's bytes are lost. lisaSerialTick, as often as lisaCardIdle or
+ * more, with the host's clock in microseconds: the ring's bytes into channel B's receiver at 9600 baud (the k-th
+ * byte of a run no sooner than k * 1042 us after the first; at most one each call), never into a full FIFO. */
 #define LISA_SERIALB_BYTE_US 1042u      /* ten bits at 9600 baud */
 #define LISA_MEDIA_MIN (1024u * 1024u)  /* what media_max should be: the card's largest image (FUJI_MEDIA_MAX) */
 void lisaSerialTick(struct LisaMachine *m, uint64_t micros);

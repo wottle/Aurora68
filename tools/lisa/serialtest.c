@@ -79,6 +79,8 @@ static unsigned media_op_next, media_len_next;
 static uint32_t media_total_next;
 static uint8_t media_data_next[LISACARD_MEDIA_DATA];
 static int media_result_got;
+/* a hostile card: more given than there was room for, more taken than offered, a chunk longer than media[] */
+static unsigned extra_lisa_len, extra_taken, media_len_override;
 
 static void serialTurn(uint8_t *s)
 {
@@ -102,7 +104,7 @@ static void serialTurn(uint8_t *s)
         memcpy(outbox + outbox_len, s + SER(to_card), n);
         outbox_len += n;
     }
-    wrWord(s + SER(to_card_taken), n);
+    wrWord(s + SER(to_card_taken), n + extra_taken);
     room = rdWord(s + SER(to_lisa_room));
     if (room > room_most) {
         room_most = room;
@@ -112,7 +114,7 @@ static void serialTurn(uint8_t *s)
     memcpy(s + SER(to_lisa), outbox, out);
     memmove(outbox, outbox + out, outbox_len - out);
     outbox_len -= out;
-    wrWord(s + SER(to_lisa_len), out);
+    wrWord(s + SER(to_lisa_len), out + extra_lisa_len);
     if (media_posted && rdWord(s + SER(media_ack)) == rdWord(s + SER(media_seq))) {
         media_result_got = (int16_t)rdWord(s + SER(media_result));
         media_posted = 0;
@@ -122,7 +124,7 @@ static void serialTurn(uint8_t *s)
 
         memcpy(s + SER(media), media_data_next, media_len_next);
         wrWord(s + SER(media_op), media_op_next);
-        wrWord(s + SER(media_len), media_len_next);
+        wrWord(s + SER(media_len), media_len_override ? media_len_override : media_len_next);
         wrLong(s + SER(media_total), media_total_next);
         wrWord(s + SER(media_seq), seq == 0 ? 1 : seq);
         media_pending = 0;
@@ -512,6 +514,76 @@ int main(void)
     check("a second BEGIN, then the whole image", mount(m, image, DC42_BYTES), LISACARD_MEDIA_OK);
     check("it is in the drive", m->fdc.drive.inserted && m->fdc.drive.data[0] == image[84], 1);
     check("two mounts", (long)m->media_mounts, 2);
+
+    /* Fix round 1: a hostile card. Each turn's counts are held to what the host gave */
+    check("eject the M: diskette", mediaOp(m, LISACARD_MEDIA_EJECT, 0, 0, 0), LISACARD_MEDIA_OK);
+    hostLoop(m, 1200000, 1000, 1);              /* nothing waits either way */
+    {
+        uint32_t dropped = m->serialb_dropped;
+
+        extra_lisa_len = 600;                   /* to_lisa_len 600 past what it has, with 512 of room */
+        m->service_more = 1;
+        clock_us += 1000;
+        lisaCardIdle(m, (uint32_t)(clock_us / 1000));
+        extra_lisa_len = 0;
+        check("to_lisa_len past the room: only the room taken", (long)m->serialb_lisa_count, LISACARD_SB_DATA);
+        check("to_lisa_len past the room: the rest counted lost", (long)(m->serialb_dropped - dropped), 600 - 512);
+        hostLoop(m, 1200000, 1000, 1);
+    }
+    echo = 0;
+    extra_taken = 50;                           /* to_card_taken 50 past what it was offered */
+    from_lisa_len = 0;
+    lisaSends(m, "AB");
+    hostLoop(m, 20000, 1000, 0);
+    extra_taken = 0;
+    check("to_card_taken past the offer: only the offer dropped", (long)m->serialb_card_count, 0);
+    lisaSends(m, "C");
+    hostLoop(m, 20000, 1000, 0);
+    check("and the ring is sound after it", from_lisa_len == 3 && memcmp(from_lisa, "ABC", 3) == 0, 1);
+    echo = 1;
+    check("a BEGIN for the long chunk", mediaOp(m, LISACARD_MEDIA_BEGIN, 10000, "a", 2), LISACARD_MEDIA_OK);
+    media_len_override = 4000;                  /* media_len past media[] */
+    check("media_len past media[]: taken as 2048", mediaOp(m, LISACARD_MEDIA_DATA_OP, 0, image, 2048),
+          LISACARD_MEDIA_OK);
+    media_len_override = 0;
+    check("media_len past media[]: 2048 received", (long)m->media_got, LISACARD_MEDIA_DATA);
+    mediaOp(m, LISACARD_MEDIA_END, 0, 0, 0);
+    {
+        static uint8_t wrap[84 + 409600];
+
+        memcpy(wrap, image, sizeof(wrap));
+        wrLong(wrap + 64, 819200);              /* an 800 KB disk in a 400 KB file ... */
+        wrLong(wrap + 68, (uint32_t)(0x100000000ull - (84 + 819200) + 100));  /* ... its sizes summing to 100 */
+        {
+            uint8_t *data, *tags;
+
+            check("lisaSonyImage: sizes that wrap are refused", lisaSonyImage(wrap, sizeof(wrap), &data, &tags), 0);
+        }
+        check("a header whose sizes wrap: E_FORMAT", mount(m, wrap, sizeof(wrap)), LISACARD_MEDIA_E_FORMAT);
+        check("and the drive is empty", m->fdc.drive.inserted, 0);
+    }
+    m->media_max = LISA_MEDIA_MIN - 1;
+    check("media_max below LISA_MEDIA_MIN: E_SIZE", mediaOp(m, LISACARD_MEDIA_BEGIN, 1000, "a", 2),
+          LISACARD_MEDIA_E_SIZE);
+    m->media_max = LISA_MEDIA_MIN;
+    check("mounted again", mount(m, image, DC42_BYTES), LISACARD_MEDIA_OK);
+    /* an op left in the block while the FujiNet is off is answered, never carried out */
+    m->serialb_fujinet = 0;
+    hostLoop(m, 1000, 1000, 0);
+    {
+        unsigned seq = (rdWord(serial + SER(media_seq)) + 1) & 0xffffu;
+
+        wrWord(serial + SER(media_op), LISACARD_MEDIA_EJECT);
+        wrWord(serial + SER(media_len), 0);
+        wrWord(serial + SER(media_seq), seq);
+        hostLoop(m, 30000, 1000, 0);
+        check("off: a stale op is acknowledged", (long)rdWord(serial + SER(media_ack)), (long)seq);
+        check("off: with E_BUSY", (long)(int16_t)rdWord(serial + SER(media_result)), LISACARD_MEDIA_E_BUSY);
+        check("off: and not carried out", m->fdc.drive.inserted, 1);
+        m->serialb_fujinet = 1;
+        hostLoop(m, 30000, 1000, 0);
+        check("on again: it never runs late", m->fdc.drive.inserted, 1);
+    }
 
     /* the turns LisaTCP's call drives acknowledge an op too */
     media_op_next = LISACARD_MEDIA_STATUS;

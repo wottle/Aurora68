@@ -1352,6 +1352,13 @@ static int mediaInsert(struct LisaMachine *m)
     if (sides == 0 || data != m->media_mem + 84) {
         return LISACARD_MEDIA_E_FORMAT;     /* a bare image is not what the M: device sends */
     }
+    /* what the drive will reach, from the header and in 64 bits, within what was received: the card is not
+       trusted to have sent a header whose sizes make sense */
+    if (84u + (uint64_t)sides * LISA_SONY_SECTORS * 512u +
+            (tags != 0 ? (uint64_t)sides * LISA_SONY_SECTORS * 12u : 0) > m->media_got ||
+            84u + (uint64_t)blockLong(m->media_mem + 64) + blockLong(m->media_mem + 68) > m->media_got) {
+        return LISACARD_MEDIA_E_FORMAT;
+    }
     if (d->inserted) {
         return LISACARD_MEDIA_E_INSERT;
     }
@@ -1377,7 +1384,7 @@ static int mediaOp(struct LisaMachine *m, unsigned op, const uint8_t *s)
         if (mediaInDrive(m)) {
             return LISACARD_MEDIA_E_BUSY;   /* its memory is the diskette in the drive */
         }
-        if (m->media_mem == 0 || total > m->media_max) {
+        if (m->media_mem == 0 || m->media_max < LISA_MEDIA_MIN || total > m->media_max) {
             return LISACARD_MEDIA_E_SIZE;
         }
         m->media_open = 1;
@@ -1422,6 +1429,12 @@ static void serialAfter(struct LisaMachine *m)
     uint32_t taken, len, seq;
 
     if (!m->serialb_fujinet) {
+        /* an op left from before the FujiNet went off is answered, not served, so that it never runs late */
+        seq = blockWordAt(s + SB(media_seq));
+        if (seq != blockWordAt(s + SB(media_ack))) {
+            blockWord(s + SB(media_result), (uint32_t)LISACARD_MEDIA_E_BUSY);
+            blockWord(s + SB(media_ack), seq);
+        }
         return;
     }
     taken = blockWordAt(s + SB(to_card_taken));
