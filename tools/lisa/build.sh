@@ -10,6 +10,7 @@
 # 14 December 2026: and profiletest, the ProFile's own pace (lisa_profile.h).
 # The same day: and desktest, the larger screen's words (lisa_board.h, lisaSetDesktop).
 # 15 December 2026: and cardtest, the host's own network card and LisaTCP's exchange call.
+# 15 December 2026: and serialtest, Serial B's FujiNet and M: images.
 # 15 December 2026: and colourtest, the colour plane.
 # 15 December 2026: and n68run, Riptide's LisaTCP.n68 on the board's 68000 for Riptide's LisaTCP tests.
 # Then: BUILD_DIR/lisarun --hi 341-0175-H --lo 341-0176-H --io 341-0290-B --seconds 60 --screen out.pbm
@@ -46,6 +47,9 @@ $cc $flags -Wall -Wextra -Werror -o desktest "$top/tools/lisa/desktest.c" lisa_b
     lisa_via.o lisa_cops.o lisa_date.o lisa_video.o lisa_fdc.o lisa_sony.o lisa_profile.o lisa_6504.o lisa_scc.o m68kcpu.o m68kops.o m68kdasm.o
 # 15 December 2026: the host's own network card and LisaTCP's exchange call (LISA_CALL_LTCP)
 $cc $flags -Wall -Wextra -Werror -o cardtest "$top/tools/lisa/cardtest.c" lisa_board.o lisa_mmu.o \
+    lisa_via.o lisa_cops.o lisa_date.o lisa_video.o lisa_fdc.o lisa_sony.o lisa_profile.o lisa_6504.o lisa_scc.o m68kcpu.o m68kops.o m68kdasm.o
+# 15 December 2026: Serial B's FujiNet (lisaSerialTick): bytes both ways through the host's card, and M: images
+$cc $flags -Wall -Wextra -Werror -o serialtest "$top/tools/lisa/serialtest.c" lisa_board.o lisa_mmu.o \
     lisa_via.o lisa_cops.o lisa_date.o lisa_video.o lisa_fdc.o lisa_sony.o lisa_profile.o lisa_6504.o lisa_scc.o m68kcpu.o m68kops.o m68kdasm.o
 # 15 December 2026: the colour plane (LISA_CALL_COLOUR, lisaSetColour)
 $cc $flags -Wall -Wextra -Werror -o colourtest "$top/tools/lisa/colourtest.c" lisa_board.o lisa_mmu.o \
