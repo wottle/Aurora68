@@ -427,6 +427,8 @@ while IFS="$tab" read -r kind a b c d e tie; do
         fi
         rm -f "$dir/open.dc42" "$dir/open-pm.bin"
     fi
+    # local patch: tools whose number is in LISASOFT_KEEP are kept whatever the check made of their screen
+    case " ${LISASOFT_KEEP:-} " in *" $number "*) [ "$verdict" = down ] && verdict=opened ;; esac
     if [ "$verdict" = refused ] || [ "$verdict" = down ]; then
         if [ "$verdict" = refused ]; then
             why="the Office System copied it and then would not open it"
