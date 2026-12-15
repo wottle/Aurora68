@@ -379,7 +379,9 @@ def script(profile, path, more):
         'quiet 5 200',
         'still 2 60',
         'spot',
-        'dclick',
+        'click',
+        'wait 1',
+        'menu 100 8 110 83',  # File/Print, Open: a scripted double-click is not taken (local patch)
         'wait 3',
         'quiet 4 120',
         'still 2 60',
@@ -469,7 +471,7 @@ def try_script(profile, path):
         'until 0 0 720 14 ${DESKTOP} 600',
         'idle 3 120',
         'quiet 5 300',
-        'dclick %d %d' % hard_disk,
+        'click %d %d' % hard_disk, 'wait 1', 'menu 100 8 110 83',
         'wait 5',
         'idle 4 300',
         'still 2 60',
@@ -484,10 +486,10 @@ def try_script(profile, path):
         y -= top + 22 + 43 * (rows - 1) + 75 - (bottom - 16)
     if pads:
         # a sheet off the pad: it appears beside the pad, and the pointer goes to what is new on the screen
-        out += ['move 8 356', 'still 2 60', 'mark', 'dclick %d %d' % (x, y), 'wait 4', 'idle 3 300',
-                'move 8 356', 'still 2 60', 'spot', 'dclick']
+        out += ['move 8 356', 'still 2 60', 'mark', 'click %d %d' % (x, y), 'wait 1', 'menu 100 8 110 128', 'wait 4', 'idle 3 300',  # menu: File/Print, Tear Off Stationery
+                'move 8 356', 'still 2 60', 'spot', 'click', 'wait 1', 'menu 100 8 110 83']
     else:
-        out.append('dclick %d %d' % (x, y))
+        out += ['click %d %d' % (x, y), 'wait 1', 'menu 100 8 110 83']
     # an open tool may blink its insertion point for ever: only the disks are waited for
     out += ['wait 8', 'quiet 5 900', 'wait 5', 'shot ${OUT}/opened.pbm', 'end']
     return out
@@ -502,7 +504,8 @@ def opened(desktop, screen):
             raise ValueError('%s is not a 720 by 364 PBM' % path)
         return [data[11 + 90 * row:11 + 90 * row + 90] for row in range(14)]
     was, now = bar(desktop), bar(screen)
-    if any(a[2:24] != b[2:24] for a, b in zip(was, now)):
+    # local patch: only the Desk menu (x 16-47) must stay; newer tools replace File/Print and Edit with their own
+    if any(a[2:6] != b[2:6] for a, b in zip(was, now)):
         return 'down'
     if all(a[24:] == b[24:] for a, b in zip(was, now)):
         return 'refused'
