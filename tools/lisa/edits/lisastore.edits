@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# lisastore.edits - the owner's Office System 3.2: the Desktop Manager's calls of tools/lisa/apdm
+# Made by tools/lisa/lisarules.py from the changed file: not to be edited by hand.
+
+file APDM/DESK.TEXT
+
+after 538 1 805d5044e523c7a3
+|     updPend:            BOOLEAN;  { LisaNet: an update (LNUPD) waits for its tool to finish }
+|     updTool:            LONGINT;  { LisaNet: its tool number }
+|     updPath:            Pathname; { LisaNet: its bundle file }
+
+after 724 1 2d68eae0a598fab8
+|   FORWARD;
+| PROCEDURE TryUpdTool;              { LisaNet: in APDM/LNUPD }
+
+after 3072 1 a8402858d4f1e1d2
+| updPend := FALSE;            { LisaNet: no update waiting }
+
+after 3080 1 586e3fc4f6eb605b
+|       IF updPend THEN TryUpdTool;   { LisaNet: an update whose tool may have finished }
+
+after 3091 1 bee93765f4480d0f
+|          IF updPend THEN TryUpdTool;   { LisaNet }
+
+after 3252 1 e3b0c44298fc1c14
+| {$I APDM/LNDUP.TEXT }   { LisaNet: DoDupIcon, the fcDupIcon handler }
+| {$I APDM/LNMAKE.TEXT }  { LisaNet: DoMakeTool, the fcMakeTool handler }
+| {$I APDM/LNUPD.TEXT }   { LisaNet: DoUpdTool and TryUpdTool, fcMakeTool with theDf = a tool number }
+|
+
+after 3268 1 cc2bafdb0260cfa0
+| err := 0;
+| offset := 0;
+
+at 3275 1 5c74bf46b4155284
+|   fcDupIcon:      BEGIN           { LisaNet: the Desk must be active for its alerts }
+|                   IF NOT LnDeskActive THEN EXIT(DoCatalogEvent);   { it comes back once the Desk is }
+|                   DoDupIcon (err, paramHdl, theName);
+|                   END;
+|   fcMakeTool:     IF paramHdl^^.theDf < 0 THEN    { LisaNet: a probe: say what this Desk can do }
+|                      BEGIN
+|                      err := 0;
+|                      theName := 'LISANET 1 MAKE UPDATE DUPICON';
+|                      END
+|                   ELSE BEGIN      { LisaNet: install a Lisa Store bundle }
+|                   IF NOT LnDeskActive THEN EXIT(DoCatalogEvent);   { it comes back once the Desk is }
+|                   IF paramHdl^^.theDf > 0 THEN   { LisaNet: update that installed tool }
+|                      BEGIN
+|                      DoUpdTool (err, paramHdl);
+|                      theName := '';
+|                      END
+|                   ELSE
+|                      DoMakeTool (err, paramHdl, theName);
+|                   END;
+|   OTHERWISE       err := fceBadEventType;
+
+after 3281 1 705b674f2d3bbd6e
+|   theOffset := offset;   { LisaNet: AskCatalog reads theOffset }

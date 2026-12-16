@@ -1,0 +1,362 @@
+{ LisaNet addition (personal, educational build; not Apple's).  Updates a tool
+  that is already installed from a Lisa Store bundle, for Lisa Store's
+  auto-update.  A tool cannot replace its own files while it runs, so the request
+  (fcMakeTool with theDf = the tool number) only checks the bundle and remembers
+  it; the Desk's main loop calls TryUpdTool after every event, and the files are
+  replaced once the tool's process has gone.  The tool's catalog entry stays, so
+  its icon keeps its place.  Only the tool's own files are replaced: stationery,
+  documents and folders in the bundle are left out, so the user's are untouched.  The new files are written under temporary names
+  first and the old ones renamed aside, so a failure leaves the old tool working.
+  On success the bundle file is deleted; on failure it is kept, with the error in
+  its header (bytes 152-153), for the tool to report when it next starts. }
+
+{ updPend, updTool and updPath are the Desk's globals (APDM/DESK). }
+
+{$S flrCopy }
+PROCEDURE DoUpdTool (VAR err: INTEGER; paramHdl: hFilerExt);
+{ fcMakeTool with theDf > 0.
+    thePrefix  in:  the bundle file's pathname.  It must hold the tool numbered
+                    theDf, and that tool must be on the startup disk.
+    theDf      in:  the tool number.
+    err        out: 0: the update will be made when the tool has finished;
+                    9723: not a bundle, or without the tool numbered theDf;
+                    9725: that tool is not on the startup disk;
+                    9726: another update is still waiting for its tool; else the OS error. }
+TYPE PInt  = ^INTEGER;
+     PLong = ^LONGINT;
+VAR  blk:     PACKED ARRAY [0..511] OF CHAR;
+     ref:     INTEGER;
+     e:       INTEGER;
+     actual:  LONGINT;
+     pCatRec: PtrCatRec;
+     pi:      PInt;
+     pl:      PLong;
+     nObjs:   INTEGER;
+     n, k:    INTEGER;
+     found:   BOOLEAN;
+BEGIN
+{$IFC flrDebug } IF trcCalls THEN ALogCall; {$ENDC};
+IF updPend THEN
+   BEGIN
+   err := 9726;                                   { one at a time }
+   EXIT (DoUpdTool);
+   END;
+Open (err, paramHdl^^.thePrefix, ref, [dRead]);
+IF err > 0 THEN EXIT (DoUpdTool);
+Read_Data (err, ref, ORD(@blk), 512, actual, sequential, 0);
+IF (err <= 0) AND (actual <> 512) THEN err := 9723;
+IF err <= 0 THEN
+   BEGIN
+   pi := POINTER(ORD(@blk) + 8);
+   IF (blk[0] <> 'L') OR (blk[1] <> 'S') OR (blk[2] <> 'B') OR (blk[3] <> 'U')
+   OR (blk[4] <> 'N') OR (blk[5] <> 'D') OR (blk[6] <> 'L') OR (blk[7] <> 'E')
+   OR (pi^ <> 1) THEN err := 9723;
+   pi := POINTER(ORD(@blk) + 10);
+   nObjs := pi^;
+   IF (nObjs < 1) OR (nObjs > 64) THEN err := 9723;
+   pi := POINTER(ORD(@blk) + 14);                 { not documents only }
+   IF ODD(pi^) THEN err := 9723;
+   pl := POINTER(ORD(@blk) + 16);                 { the tool asked for }
+   IF pl^ <> paramHdl^^.theDf THEN err := 9723;
+   END;
+found := FALSE;                                   { one of the objects is that tool }
+n := 0;
+WHILE (err <= 0) AND (n < nObjs) DO
+   BEGIN
+   Read_Data (err, ref, ORD(@blk), 512, actual, sequential, 0);
+   IF (err <= 0) AND (actual <> 512) THEN err := 9723;
+   FOR k := 0 TO 1 DO
+      IF (err <= 0) AND (n < nObjs) THEN
+         BEGIN
+         n := n + 1;
+         pi := POINTER(ORD(@blk) + k * 256);
+         pl := POINTER(ORD(@blk) + k * 256 + 12);
+         IF pi^ IN toolSet THEN IF pl^ = paramHdl^^.theDf THEN found := TRUE;
+         END;
+   END;
+IF (err <= 0) AND NOT found THEN err := 9723;
+Close_Object (e, ref);
+IF err > 0 THEN EXIT (DoUpdTool);
+IF NOT ObjInCat (bootVol, '', toolSet, paramHdl^^.theDf, pCatRec) THEN
+   BEGIN
+   err := 9725;
+   EXIT (DoUpdTool);
+   END;
+updTool := paramHdl^^.theDf;
+updPath := paramHdl^^.thePrefix;
+updPend := TRUE;
+err := 0;
+END;
+
+
+{$S flrCopy }
+PROCEDURE TryUpdTool{* *};
+{ Called by the Desk's main loop after every event.  Makes a waiting update once
+  the tool has no process.  Never waits itself. }
+CONST maxF = 9;
+TYPE PInt  = ^INTEGER;
+     PLong = ^LONGINT;
+     PEnam = ^E_Name;
+     LnBuf = PACKED ARRAY [0..2047] OF CHAR;
+     PBuf  = ^LnBuf;
+VAR  buf:     LnBuf;
+     labBuf:  LnBuf;
+     bRef:    INTEGER;
+     fRef:    INTEGER;
+     osErr:   INTEGER;
+     e:       INTEGER;
+     actual:  LONGINT;
+     nFils:   INTEGER;
+     i:       INTEGER;
+     fObj:    INTEGER;
+     fLab:    INTEGER;
+     fSize:   LONGINT;
+     left:    LONGINT;
+     chunk:   LONGINT;
+     keep:    LONGINT;
+     devName: E_Name;
+     tName:   E_Name;
+     fName:   E_Name;
+     suffix:  E_Name;
+     finals:  ARRAY [1..maxF] OF E_Name;   { the tool's file names, e.g. (T204)Obj with braces }
+     had:     ARRAY [1..maxF] OF BOOLEAN;  { an old file of that name was renamed aside }
+     fieldVar: TfieldVar;
+     toolHdl: TentryHdl;
+     pi:      PInt;
+     pl:      PLong;
+     pe:      PEnam;
+     pb:      PBuf;
+     rid:     TcatRID;
+     catRec:  TcatRec;
+     pCatRec: PtrCatRec;
+     dtm, dtc: LONGINT;
+     made:    INTEGER;                     { temporary files written so far }
+     nObjs:   INTEGER;
+     toolObj: INTEGER;                     { the tool's object number in the bundle }
+     n, k:    INTEGER;
+     nAll:    INTEGER;                     { files in the bundle, the tool's and others' }
+     mine:    BOOLEAN;
+     aside:   INTEGER;                     { old files renamed aside so far }
+     pp:      Pathname;                    { OS calls take the path as a VAR parameter }
+     nm:      E_Name;
+
+  PROCEDURE Pth (name: E_Name; VAR p: Pathname);  { Lisa Pascal functions cannot return strings }
+  BEGIN
+  p := CONCAT('-', devName, '-', name);
+  END;
+
+  PROCEDURE Tmp (n: INTEGER; old: BOOLEAN; VAR s: E_Name);
+  { the temporary names: new files and old ones set aside; the Catalog's
+    extractor already leaves names beginning with a brace and ! alone }
+  BEGIN
+  IF old THEN s := '{!LNOLD0}' ELSE s := '{!LNNEW0}';
+  s[8] := CHR(ORD('0') + n);
+  END;
+
+  PROCEDURE ReadBlk (count: LONGINT);
+  BEGIN
+  Read_Data (osErr, bRef, ORD(@buf), count, actual, sequential, 0);
+  IF (osErr <= 0) AND (actual <> count) THEN osErr := 9723;
+  END;
+
+  PROCEDURE Fail (code: INTEGER);
+  { puts the old files back, removes the new ones, keeps the bundle with the error }
+  VAR n: INTEGER;
+      p: Pathname;
+      t: E_Name;
+  BEGIN
+  IF fRef >= 0 THEN Close_Object (e, fRef);
+  IF bRef >= 0 THEN Close_Object (e, bRef);
+  FOR n := aside DOWNTO 1 DO IF had[n] THEN
+     BEGIN
+     Pth (finals[n], p);
+     Kill_Object (e, p);                      { a new file already in its place }
+     Tmp (n, TRUE, t);
+     Pth (t, p);
+     Rename_Entry (e, p, finals[n]);
+     END;
+  FOR n := 1 TO made DO
+     BEGIN
+     Tmp (n, FALSE, t);
+     Pth (t, p);
+     Kill_Object (e, p);
+     END;
+  Open (e, updPath, bRef, [dWrite]);          { the error, for the tool to report }
+  IF e <= 0 THEN
+     BEGIN
+     Read_Data (e, bRef, ORD(@buf), 512, actual, sequential, 0);
+     IF (e <= 0) AND (actual = 512) THEN
+        BEGIN
+        pi := POINTER(ORD(@buf) + 152);
+        pi^ := code;
+        Write_Data (e, bRef, ORD(@buf), 512, actual, absolute, 0);
+        END;
+     Close_Object (e, bRef);
+     END;
+  EXIT (TryUpdTool);
+  END;
+
+BEGIN
+IF NOT updPend THEN EXIT (TryUpdTool);
+
+{ wait while the tool has a process }
+fieldVar.fieldType := tID;
+fieldVar.id := updTool;
+GetEntry (tool, NIL, NIL, fieldVar, toolHdl);
+IF toolHdl <> NIL THEN EXIT (TryUpdTool);
+
+{$IFC flrDebug } IF trcCalls THEN ALogCall; {$ENDC};
+updPend := FALSE;                             { one try only }
+made := 0;
+aside := 0;
+fRef := -1;
+bRef := -1;
+devName := bootVol^^.devHdl^^.nameHdl^^;
+BuildToolName (updTool, tName);
+
+{ the bundle: its header and its one object, already checked }
+Open (osErr, updPath, bRef, [dRead]);
+IF osErr > 0 THEN
+   BEGIN
+   bRef := -1;
+   Fail (osErr);
+   END;
+ReadBlk (512);
+IF osErr > 0 THEN Fail (osErr);
+pi := POINTER(ORD(@buf) + 10);
+nObjs := pi^;
+pi := POINTER(ORD(@buf) + 12);
+nAll := pi^;
+IF (nObjs < 1) OR (nObjs > 64) OR (nAll < 1) THEN Fail (9723);
+toolObj := 0;                                 { the objects: which is the tool }
+n := 0;
+WHILE n < nObjs DO
+   BEGIN
+   ReadBlk (512);
+   IF osErr > 0 THEN Fail (osErr);
+   FOR k := 0 TO 1 DO
+      IF n < nObjs THEN
+         BEGIN
+         n := n + 1;
+         pi := POINTER(ORD(@buf) + k * 256);
+         pl := POINTER(ORD(@buf) + k * 256 + 12);
+         IF pi^ IN toolSet THEN IF pl^ = updTool THEN toolObj := n;
+         END;
+   END;
+IF toolObj = 0 THEN Fail (9723);
+nFils := 0;
+
+{ the tool's new files, under temporary names; the others' data is read past }
+FOR n := 1 TO nAll DO
+   BEGIN
+   ReadBlk (512);
+   IF osErr > 0 THEN Fail (osErr);
+   pi := POINTER(ORD(@buf));
+   fObj := pi^;
+   pi := POINTER(ORD(@buf) + 2);
+   fLab := pi^;
+   pl := POINTER(ORD(@buf) + 4);
+   fSize := pl^;
+   pe := POINTER(ORD(@buf) + 50);
+   suffix := pe^;
+   IF (fObj < 1) OR (fObj > nObjs) OR (fLab < 0) OR (fLab > 128) OR (fSize < 0) THEN Fail (9723);
+   mine := fObj = toolObj;
+   IF mine THEN
+      BEGIN
+      nFils := nFils + 1;
+      IF nFils > maxF THEN Fail (9723);
+      i := nFils;
+      pb := POINTER(ORD(@buf) + 128);
+      MoveLeft (pb^, labBuf, fLab);
+      finals[i] := CONCAT(tName, suffix);
+      Tmp (i, FALSE, fName);
+      Pth (fName, pp);
+      Kill_Object (e, pp);                    { left by an earlier failure }
+      Make_File (osErr, pp, max_Label_Size);
+      IF osErr > 0 THEN Fail (osErr);
+      made := i;
+      Open (osErr, pp, fRef, [dWrite, append]);
+      IF osErr > 0 THEN
+         BEGIN
+         fRef := -1;
+         Fail (osErr);
+         END;
+      IF fLab > 0 THEN
+         BEGIN
+         Write_Label (osErr, pp, ORD(@labBuf), fLab, actual);
+         IF osErr > 0 THEN Fail (osErr);
+         END;
+      END;
+   left := ((fSize + 511) DIV 512) * 512;
+   keep := fSize;
+   WHILE left > 0 DO
+      BEGIN
+      chunk := left;
+      IF chunk > 2048 THEN chunk := 2048;
+      ReadBlk (chunk);
+      IF osErr > 0 THEN Fail (osErr);
+      left := left - chunk;
+      IF chunk > keep THEN chunk := keep;
+      keep := keep - chunk;
+      IF mine AND (chunk > 0) THEN
+         BEGIN
+         Write_Data (osErr, fRef, ORD(@buf), chunk, actual, sequential, 0);
+         IF (osErr <= 0) AND (actual <> chunk) THEN osErr := 9723;
+         IF osErr > 0 THEN Fail (osErr);
+         END;
+      END;
+   IF mine THEN
+      BEGIN
+      Close_Object (osErr, fRef);
+      fRef := -1;
+      IF osErr > 0 THEN Fail (osErr);
+      END;
+   END;
+IF nFils = 0 THEN Fail (9723);
+Close_Object (e, bRef);
+bRef := -1;
+
+{ the old files aside (one the bundle does not have is fine), then the new ones in }
+FOR i := 1 TO nFils DO
+   BEGIN
+   Pth (finals[i], pp);
+   Tmp (i, TRUE, nm);
+   Rename_Entry (osErr, pp, nm);
+   had[i] := osErr <= 0;
+   aside := i;
+   IF osErr > 0 THEN
+      BEGIN
+      Open (e, pp, fRef, [dRead]);             { there but could not be moved: stop }
+      IF e <= 0 THEN Fail (osErr);
+      fRef := -1;
+      END;
+   END;
+FOR i := 1 TO nFils DO
+   BEGIN
+   Tmp (i, FALSE, nm);
+   Pth (nm, pp);
+   Rename_Entry (osErr, pp, finals[i]);
+   IF osErr > 0 THEN Fail (osErr);
+   END;
+
+{ done: the old files and the bundle go }
+FOR i := 1 TO nFils DO IF had[i] THEN
+   BEGIN
+   Tmp (i, TRUE, nm);
+   Pth (nm, pp);
+   Kill_Object (e, pp);
+   END;
+Kill_Object (e, updPath);
+
+{ the tool's size in the catalog }
+IF ObjInCat (bootVol, '', toolSet, updTool, pCatRec) THEN
+   BEGIN
+   catRec := pCatRec^;
+   rid.fatherID := catRec.parentID;
+   rid.uniqueID := catRec.selfID;
+   catRec.objSize := ObjectSize (bootVol, rid, NIL, FALSE, dtm, dtc);
+   UpdCatRec (e, bootVol, rid, catRec);
+   bootVol^^.flush := TRUE;
+   FlushCat (bootVol);
+   END;
+END;

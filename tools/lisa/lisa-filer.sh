@@ -14,8 +14,8 @@
 # release (APPS/APDM); what it needs of the libraries is their interfaces, which the Workshop's own copies
 # carry, and three small units that are in no library, which are compiled first.
 #
-#   tools/lisa/lisa-filer.sh --roms DIR --src DIR --build FILE --pm FILE --out DIR [--desktop] [--colour] [--office FILE] [--speed N]
-#   tools/lisa/lisa-filer.sh --lpcc DIR --libs DIR --src DIR --out DIR [--desktop] [--colour] [--office FILE]
+#   tools/lisa/lisa-filer.sh --roms DIR --src DIR --build FILE --pm FILE --out DIR [--desktop] [--colour] [--store] [--office FILE] [--speed N]
+#   tools/lisa/lisa-filer.sh --lpcc DIR --libs DIR --src DIR --out DIR [--desktop] [--colour] [--store] [--office FILE]
 #
 # --src is the top of the release (the folder holding APPS and LISA_OS). --build is a Workshop ProFile with the
 # release's exec files that compile and assemble on it, as the library's build leaves one (lib-profile.dc42 from
@@ -36,6 +36,12 @@
 # tools/lisa/edits/desktop-filer.edits and takes the screen's size from LisaGraf. Like everything built from
 # Apple's source, the result stays on the owner's computer.
 #
+# With --store (15 December 2026) it is built with the owner's Office System 3.2 additions as well: the
+# Desktop Manager answers FilerComm's fcDupIcon (copy a tool from a diskette, as Duplicate does) and fcMakeTool
+# (install, or update, a Lisa Store bundle with no diskette at all), which Apple's FilerComm declares and its
+# Desktop Manager never answered. The additions are new code, in tools/lisa/apdm (the files the Desk includes),
+# and three dozen lines of tools/lisa/edits/lisastore.edits that call them (tools/lisa/lisa-store-sync.sh makes
+# both from the owner's working copy).
 # Later on 15 December 2026, when the build moved to the cross compiler (docs/29-lisa-source.md, section 11):
 # with --lpcc (a checkout of the cross compiler) and --libs (the Workshop's libraries, tools/lisa/lisahost.py boot)
 # the Desktop Manager is compiled and linked on this computer, in seconds, with no ROMs and no Workshop. Its link
@@ -48,7 +54,7 @@
 # (docs/28-lisa.md, section 62).
 set -e
 top=$(cd "$(dirname "$0")/../.." && pwd)
-roms= src= build= pm= office= out= speed=16 desktop=0 colour=0 lpcc= libs=
+roms= src= build= pm= office= out= speed=16 desktop=0 colour=0 lpcc= libs= store=0
 while [ $# -gt 0 ]; do
     case "$1" in
     --roms) roms=$2; shift 2 ;;
@@ -62,6 +68,7 @@ while [ $# -gt 0 ]; do
     --colour) colour=1; shift ;;
     --lpcc) lpcc=$2; shift 2 ;;
     --libs) libs=$2; shift 2 ;;
+    --store) store=1; shift ;;
     *) echo "lisa-filer: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -73,8 +80,9 @@ fi
 edits="--edits $top/tools/lisa/edits/filer.edits"
 [ "$desktop" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/desktop-filer.edits"
 [ "$colour" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/colour-icons.edits"
+[ "$store" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/lisastore.edits"
 changed=0
-[ "$desktop" = 0 ] && [ "$colour" = 0 ] || changed=1
+[ "$desktop" = 0 ] && [ "$colour" = 0 ] && [ "$store" = 0 ] || changed=1
 # Shut down Lisa in the Housekeeping menu (16 December 2026, docs/28-lisa.md section 85) with every build but the one
 # compared with the release
 [ "$changed" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/shut-down.edits"
@@ -104,6 +112,7 @@ mkdir -p "$out/pick"
 rm -f "$out/filer.obj" "$out/map.txt"
 rm -f "$out"/pick/*.unix.txt
 cp "$src"/APPS/APDM/*.unix.txt "$syscall" "$psyscall" "$ppaslibc" "$out/pick/"
+[ "$store" = 0 ] || cp "$top"/tools/lisa/apdm/APDM-*.TEXT.unix.txt "$out/pick/"
 # shellcheck disable=SC2086 # $edits holds --edits FILE pairs (file names without spaces)
 $py "$top/tools/lisa/lisasrc.py" prepare "$out/src" $edits "$out/pick"
 
