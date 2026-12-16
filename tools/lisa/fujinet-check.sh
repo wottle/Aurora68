@@ -82,6 +82,7 @@ finish() {
     [ -n "$peer" ] && kill "$peer" 2> /dev/null
     [ -n "$bridge" ] && kill "$bridge" 2> /dev/null && wait "$bridge" 2> /dev/null
     [ -n "$routed" ] && iptables -t nat -D POSTROUTING -s $net.0/24 ! -d $net.0/24 -j MASQUERADE
+    [ -n "$forward" ] && echo "$forward" > /proc/sys/net/ipv4/ip_forward     # as it was before the run
     rm -rf "$work"
 }
 trap 'finish' EXIT
@@ -135,7 +136,11 @@ if [ $mode = live ]; then
     iptables -t nat -A POSTROUTING -s $net.0/24 ! -d $net.0/24 -j MASQUERADE ||
         { echo "fujinet-check.sh: FAILED: the TAP's range cannot be routed out"; exit 1; }
     routed=1
-    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || echo 1 > /proc/sys/net/ipv4/ip_forward
+    old_forward=$(cat /proc/sys/net/ipv4/ip_forward)
+    if [ "$old_forward" != 1 ]; then
+        forward=$old_forward
+        echo 1 > /proc/sys/net/ipv4/ip_forward
+    fi
     python3 -I "$here/fujinet-peer.py" live $net.1 "$out/peer.log" 2> "$out/peer.err" &
 else
     python3 -I "$here/fujinet-peer.py" local $net.1 "$out/peer.log" "$work/leaf.pem" "$work/leaf.key" "$work/feed" \
