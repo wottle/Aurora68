@@ -43,6 +43,18 @@ void lisaSccWrite(struct LisaScc *scc, int channel, int data, uint8_t value);
 int lisaSccReceive(struct LisaScc *scc, int channel, uint8_t byte);
 /* 1 if a channel's receiver is on (WR3 bit 0) */
 int lisaSccReceiving(const struct LisaScc *scc, int channel);
+/* 17 December 2026: the time one character takes to arrive on a channel's receiver, in microseconds (rounded up),
+   from how the program has set it: the baud rate generator (WR14 bit 0) running from RTxC's oscillator
+   (LISA_SCC_RTXC_HZ) or PCLK (WR14 bit 1; LISA_SCC_PCLK_HZ) and clocking the receiver and the transmitter (WR11),
+   its time constant (WR12, WR13), the clock mode (WR4 x1, x16, x32, x64), the bits of a character (WR3 bits,
+   WR4 parity and stop bits). The rate is clock / (2 * (TC + 2) * mode). *baud is that rate, rounded; 0 and
+   *baud 0 if the channel is not set up that way (no generator, a clock from elsewhere, synchronous mode) or the
+   rate is outside LISA_SCC_BAUD_MIN..LISA_SCC_BAUD_MAX. */
+#define LISA_SCC_RTXC_HZ 3686400u       /* channel B's oscillator (Lisa OS: time constant = 115200 / baud - 2, x16) */
+#define LISA_SCC_PCLK_HZ 5093760u       /* the CPU clock */
+#define LISA_SCC_BAUD_MIN 300u
+#define LISA_SCC_BAUD_MAX 57600u
+uint32_t lisaSccCharUs(const struct LisaScc *scc, int channel, uint32_t *baud);
 /* the interrupt line (WR9 MIE and any enabled pending interrupt) */
 int lisaSccIrq(const struct LisaScc *scc);
 

@@ -229,6 +229,51 @@ static int hostLoop(struct LisaMachine *m, uint64_t us, uint64_t step, int readi
     return fifo_most;
 }
 
+/* channel B as Lisa OS programs it (OS/source-rs232, device control 5): x16, one stop bit, no parity, both clocks
+   from the baud rate generator, which runs from RTxC's 3.6864 MHz oscillator; the time constant is 115200 / baud - 2 */
+static int rate_lines;
+static void countLog(struct LisaMachine *m, const char *fmt, unsigned a, unsigned b)
+{
+    (void)m;
+    (void)a;
+    (void)b;
+    if (strstr(fmt, "Serial B paced")) {
+        rate_lines++;
+    }
+}
+
+static void programB(struct LisaMachine *m, unsigned tc, unsigned wr4, unsigned wr11, unsigned wr14)
+{
+    sccRegister(m, LISA_SCC_B, 14, 0);
+    sccRegister(m, LISA_SCC_B, 4, (uint8_t)wr4);
+    sccRegister(m, LISA_SCC_B, 11, (uint8_t)wr11);
+    sccRegister(m, LISA_SCC_B, 12, (uint8_t)tc);
+    sccRegister(m, LISA_SCC_B, 13, (uint8_t)(tc >> 8));
+    sccRegister(m, LISA_SCC_B, 14, (uint8_t)wr14);
+}
+
+/* 400 bytes from the card through the receiver at whatever rate is programmed: the time from the first to the last;
+   *paced is 1 if all came, none sooner than its place in the run (k * us) allows, the FIFO never past 3 */
+static uint64_t paceRun(struct LisaMachine *m, uint32_t us, uint64_t step, int *paced)
+{
+    int fifo;
+
+    for (unsigned i = 0; i < 400; i++) {
+        outbox[i] = (uint8_t)(i * 7 + 1);
+    }
+    outbox_len = 400;
+    got_len = 0;
+    m->service_more = 1;
+    fifo = hostLoop(m, 400ull * us + 60000, step, 1);
+    *paced = fifo <= 3 && got_len == 400;
+    for (uint32_t i = 1; i < got_len; i++) {
+        if (got_at[i] - got_at[0] < (uint64_t)i * us) {
+            *paced = 0;
+        }
+    }
+    return got_len == 400 ? got_at[399] - got_at[0] : 0;
+}
+
 /* an M: operation through the card; its result, or -999 if it was never acknowledged */
 static int mediaOp(struct LisaMachine *m, unsigned op, uint32_t total, const void *data, unsigned len)
 {
@@ -434,6 +479,74 @@ int main(void)
     }
     check("4 KB: no faster than 9600 baud", ok, 1);
     check("4 KB: the time it takes, about 4.3 s", got_len > 0 && got_at[got_len - 1] - got_at[0] < 4096ull * LISA_SERIALB_BYTE_US + 20000, 1);
+
+    /* 17 December 2026: the pace is the rate the Lisa programs. Lisa OS sets time constant 10 for 9600 baud and 4 for
+       19200 (115200 / baud - 2) with WR4 $44 and WR11 $D0, WR14 1; a character is ten bits */
+    {
+        int paced;
+        uint64_t t9600, t19200;
+
+        m->log = countLog;
+        hostLoop(m, 2000000, 10000, 0);
+        check("an unchanged rate is not told again", rate_lines, 0);
+        programB(m, 4, 0x44, 0xd0, 1);
+        hostLoop(m, 2000000, 10000, 0);
+        programB(m, 10, 0x44, 0xd0, 1);
+        hostLoop(m, 2000000, 10000, 0);
+        check("each change told once (19200, then 9600 again)", rate_lines, 2);
+        programB(m, 14, 0x44, 0xd0, 1);
+        hostLoop(m, 100000, 1000, 0);
+        programB(m, 10, 0x44, 0xd0, 1);
+        hostLoop(m, 100000, 1000, 0);
+        check("a change again within a second waits to be told", rate_lines, 3);
+        hostLoop(m, 2000000, 10000, 0);
+        check("and is told when the second is up", rate_lines, 4);
+        sccRegister(m, LISA_SCC_B, 14, 0);
+        check("not programmed: 9600 baud's character time", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 10, 0x44, 0xd0, 1);
+        check("TC 10: 1042 us a character (9600 baud)", (long)lisaSerialByteUs(m), 1042);
+        t9600 = paceRun(m, lisaSerialByteUs(m), 100, &paced);
+        check("9600 programmed: 400 bytes paced", paced, 1);
+        programB(m, 4, 0x44, 0xd0, 1);
+        check("TC 4: 521 us a character (19200 baud)", (long)lisaSerialByteUs(m), 521);
+        t19200 = paceRun(m, lisaSerialByteUs(m), 100, &paced);
+        check("19200 programmed: 400 bytes paced", paced, 1);
+        check("19200 takes about half the time of 9600", t9600 > 0 && t19200 > 0 &&
+              t9600 > 19 * t19200 / 10 && t9600 < 21 * t19200 / 10, 1);
+        check("the last byte of 400 at 19200: no sooner than 399 characters", t19200 >= 399ull * 521, 1);
+        check("19200: nothing lost", (long)m->serialb_dropped, 0);
+        /* the Pi looks once a millisecond (SLICE_CYCLES): at 19200 baud that is two characters a look */
+        t19200 = paceRun(m, lisaSerialByteUs(m), 1000, &paced);
+        check("19200, a look a millisecond: paced and never past the FIFO", paced, 1);
+        check("19200, a look a millisecond: the rate kept (within 3%)", t19200 >= 399ull * 521 &&
+              t19200 <= 399ull * 521 * 103 / 100, 1);
+        programB(m, 10, 0x4c, 0xd0, 1);     /* two stop bits: eleven bits */
+        check("TC 10, two stop bits: 1146 us", (long)lisaSerialByteUs(m), 1146);
+        programB(m, 10, 0x47, 0xd0, 1);     /* parity on, 1 stop: eleven bits */
+        check("TC 10, parity: 1146 us", (long)lisaSerialByteUs(m), 1146);
+        programB(m, 10, 0x04, 0xd0, 1);     /* x1 clock: 153600 baud, out of range */
+        check("x1 clock at TC 10 (153600 baud): 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 0, 0x44, 0xd0, 1);      /* 57600 baud, the fastest taken */
+        check("TC 0 (57600 baud): 174 us", (long)lisaSerialByteUs(m), 174);
+        programB(m, 0, 0x04, 0xd0, 1);      /* x1: 921600 baud */
+        check("TC 0, x1 clock (921600 baud): 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 11, 0x44, 0xd0, 1);     /* 8861 baud, between the usual */
+        check("TC 11 (8862 baud): 1129 us", (long)lisaSerialByteUs(m), 1129);
+        programB(m, 0xffff, 0x44, 0xd0, 1); /* under 2 baud */
+        check("TC 65535 (about 2 baud): 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 4, 0x44, 0xd0, 0);      /* generator off */
+        check("generator off: 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 4, 0x44, 0x08, 1);      /* the receiver's clock not the generator's */
+        check("receive clock not the generator: 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 4, 0x40, 0xd0, 1);      /* WR4 sync mode */
+        check("sync mode: 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 40, 0x44, 0xd0, 3);     /* PCLK (5.09376 MHz) as the generator's source: TC 40 is 3790 baud */
+        check("PCLK source, TC 40: 2639 us", (long)lisaSerialByteUs(m), 2639);
+        sccRegister(m, LISA_SCC_B, 14, 0);  /* and back as a reset leaves it */
+        sccRegister(m, LISA_SCC_B, 4, 0x04);
+        sccRegister(m, LISA_SCC_B, 11, 0x08);
+        check("back to unprogrammed: 9600's", (long)lisaSerialByteUs(m), 1042);
+    }
 
     /* a Lisa that does not read: the FIFO fills to 3, the rest waits, nothing lost */
     memcpy(outbox, big, 1000);

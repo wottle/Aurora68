@@ -2311,7 +2311,7 @@ static void run(void)
         }
         lisaRun(machine, SLICE_CYCLES);
         lisaCardIdle(machine, (uint32_t)(psmac_counter() * 1000 / frequency));     /* LisaTCP's card, between calls */
-        lisaSerialTick(machine, serialbMicros(frequency));      /* Serial B's FujiNet: a byte at 9600 baud */
+        lisaSerialTick(machine, serialbMicros(frequency));      /* Serial B's FujiNet: the bytes due at the rate the Lisa set */
         floppyService();
         clockService();
 

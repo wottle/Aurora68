@@ -4858,8 +4858,20 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
   each answered with an `LISACARD_MEDIA_*` code, so that the kernel needs nothing of the GPL side's.
 - **The board** (`lisa_board.c`, `lisaSerialTick`): what the Lisa sends on channel B goes into a ring of 4 KB
   for the card (channel A stays the host's), the card's answer into a ring of 8 KB for the Lisa, and that ring
-  goes into the SCC's receiver at 9600 baud, a byte each 1,042 µs at most and never into a full FIFO, so Lisa
-  OS's serial driver sees a real line's pace. The card is given a turn at once while it is taking what waits
+  goes into the SCC's receiver at the rate the Lisa has programmed (17 December 2026; it was a fixed 9600
+  baud): a character's time is worked out from channel B (`lisaSccCharUs`): the baud rate generator on
+  (WR14 bit 0) and clocking the receiver and transmitter (WR11), its source (WR14 bit 1: RTxC's 3.6864 MHz
+  oscillator, or PCLK, the CPU clock), the time constant (WR12, WR13), the clock mode (WR4: x1, x16, x32, x64),
+  and a start bit, the WR3 bits, parity and the stop bits of WR4; the rate is clock / (2 × (TC + 2) × mode). Lisa
+  OS (`source-rs232`, device control 5) sets x16, one stop bit, 8 bits, the generator from the oscillator, and
+  TC = 115200 / baud - 2: it opens the port at 1200 baud, Lisa Store then sets 19200 (TC 4, 521 µs a character)
+  and LisaFuji 9600 (TC 10, 1,042 µs). A port not set up that way yet (no generator, a clock from elsewhere,
+  synchronous mode) or a rate outside 300 to 57,600 baud is paced at 9600 baud, 1,042 µs, as it always was.
+  The k-th byte of a run comes no sooner than k character times after the first, as many as are due at each
+  look (the Pi looks each millisecond: at 19200 baud two a look), never into a full FIFO, and what a stall has
+  made due is no more than the FIFO's three characters. The rate is logged (`[LISA] FujiNet: Serial B paced at
+  N baud ...`) when it changes, at most once a second. The bytes the Lisa sends are still taken at once, as before. lisarun's `--fujinet` steps the Lisa's time by one
+  character at the computed time. The card is given a turn at once while it is taking what waits
   for it or says it has more to do; otherwise every 10 ms. Bytes for a Lisa whose receiver is off are lost, as
   on a wire.
 - **`M:` diskettes in memory only.** An image of at most 1 MB is collected in a buffer of the kernel's
@@ -4880,7 +4892,9 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
 
 ### 61.3 What was run
 
-- `serialtest` (new, 107 checks): bytes both ways through a stand-in card, the 9600 baud pace and the FIFO, a
+- `serialtest` (new, 133 checks since 17 December 2026: the rate the Lisa programs, 9600 and 19200 with Lisa OS's
+  time constants, each about its character time and 19200 twice as fast, unprogrammed and absurd values at 9600,
+  stop bits, parity, PCLK, a look each millisecond, the log; before, 107): bytes both ways through a stand-in card, the 9600 baud pace and the FIFO, a
   card that takes a byte a turn, a Lisa that does not read, `M:` mounts and every refusal, a hostile card
   (counts past what it was given, image headers whose sizes wrap), a tool taking the card, the switch off, and
   since the final review a receiver switched off with an answer on the way and a card that never takes, both
@@ -4894,7 +4908,10 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
   and Lisa Store installed, Riptide's card as a process on a TAP): LisaFuji's tests 1 to 3 PASS; Lisa Store
   showed 14 programs from the live feed at `https://lisa-feed.wottle.com` with the card's own anchors; with
   `--local` (a copy of the feed over HTTPS from the PC, a test CA) 3 programs. By hand, 1000 Miles mounted
-  through `M:`. The first runs found that Lisa Store asks for its catalog before the card has its
+  through `M:`. On 17 December 2026, with the rate the Lisa programs: Lisa Store set 19200 baud and LisaFuji
+  9600 (lisarun `--log`), LisaFuji 3 of 3 PASS and the same catalog (1,438 bytes) fetched, the status-line crop
+  of Lisa Store the one known mismatch; the logs carry no wall times, so no catalog time is compared. The
+  first runs found that Lisa Store asks for its catalog before the card has its
   DHCP answer (the 10 s wait above).
 - On the owner's Raspberry Pi 3 over WiFi, 15 December 2026: the boot log's `[LISA] Serial B: FujiNet
   (lisa-net.a68)`, LisaFuji's three tests PASS, Lisa Store's catalog, and a game's diskette mounted through

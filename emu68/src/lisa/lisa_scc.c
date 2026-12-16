@@ -151,6 +151,34 @@ int lisaSccReceiving(const struct LisaScc *scc, int channel)
     return (scc->ch[channel & 1].wr[3] & 0x01) != 0;
 }
 
+uint32_t lisaSccCharUs(const struct LisaScc *scc, int channel, uint32_t *baud)
+{
+    const struct LisaSccChannel *c = &scc->ch[channel & 1];
+    static const uint8_t data_bits[4] = { 5, 7, 6, 8 };     /* WR3 bits 7-6 */
+    uint32_t tc = (uint32_t)c->wr[13] << 8 | c->wr[12], mode, clock, half_bits, bits, rate;
+    uint64_t divisor;
+
+    *baud = 0;
+    if (!(c->wr[14] & 0x01) || (c->wr[11] & 0x60) != 0x40 || (c->wr[11] & 0x18) != 0x10) {
+        return 0;                       /* the generator off, or not what clocks the receiver and the transmitter */
+    }
+    if (!(c->wr[4] & 0x0c)) {
+        return 0;                       /* synchronous mode */
+    }
+    mode = (uint32_t[4]){ 1, 16, 32, 64 }[(c->wr[4] >> 6) & 3];
+    clock = (c->wr[14] & 0x02) ? LISA_SCC_PCLK_HZ : LISA_SCC_RTXC_HZ;
+    divisor = 2ull * (tc + 2) * mode;
+    rate = (uint32_t)((clock + divisor / 2) / divisor);
+    if (rate < LISA_SCC_BAUD_MIN || rate > LISA_SCC_BAUD_MAX) {
+        return 0;
+    }
+    /* a start bit, the data bits, parity, and 1, 1.5 or 2 stop bits: in half bits */
+    bits = 1 + data_bits[(c->wr[3] >> 6) & 3] + ((c->wr[4] & 0x01) ? 1 : 0);
+    half_bits = bits * 2 + (c->wr[4] >> 2 & 3) + 1;   /* stop: 01 is 1 bit (2 halves) ... 11 is 2 bits (4) */
+    *baud = rate;
+    return (uint32_t)(((uint64_t)half_bits * (tc + 2) * mode * 1000000u + clock - 1) / clock);
+}
+
 static void transmit(struct LisaScc *scc, int channel, uint8_t byte)
 {
     struct LisaSccChannel *c = &scc->ch[channel];

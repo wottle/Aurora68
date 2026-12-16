@@ -463,6 +463,8 @@ catalog and mounts a program's diskette, and LisaFuji and the other FujiNet prog
 no board on the serial port. It starts with the first byte a program sends on Serial B, which may
 stand the Lisa still for a moment the first time; a program's first request may wait up to ten
 seconds while the Pi joins the network. It costs nothing while no program talks on Serial B.
+  - Bytes reach the Lisa at the rate the program sets for Serial B (Lisa Store 19200 baud, LisaFuji
+    9600), or 9600 until it sets one, so downloads go as fast as the program asks.
   - SLIP on Serial B (Aurora68 Network's serial command) wants lisa.serialb=off in cmdline.txt.
   - A diskette mounted this way is in memory only: nothing is written to the card, and what the
     Lisa writes to it is lost when it is ejected or the Pi restarts.

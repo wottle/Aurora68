@@ -1233,7 +1233,8 @@ void lisaCardStop(struct LisaMachine *m)
 /* ---------------- Serial B's FujiNet (lisa_board.h, lisaSerialTick; lisacard.h, struct lisacard_serial) ---------------- */
 
 #define SB(field) offsetof(struct lisacard_serial, field)
-#define SB_RETRY_US 1000000u        /* a card that would not start is tried again after this long */
+#define SB_RETRY_US 1000000u
+#define SB_RATE_LOG_US 1000000u     /* the rate in force is told at most this often */        /* a card that would not start is tried again after this long */
 
 /* the serial part of the host's block */
 static uint8_t *serialBlock(struct LisaMachine *m)
@@ -1466,12 +1467,43 @@ static void serialAfter(struct LisaMachine *m)
     }
 }
 
+/* 17 December 2026: what the Lisa programs on channel B sets Serial B's pace (lisa_scc.h, lisaSccCharUs); a channel
+   not programmed, or at a rate outside 300..57600 baud, is paced as 9600 baud always was */
+uint32_t lisaSerialByteUs(const struct LisaMachine *m)
+{
+    uint32_t baud, us = lisaSccCharUs(&m->scc, LISA_SCC_B, &baud);
+
+    return us != 0 ? us : LISA_SERIALB_BYTE_US;
+}
+
+/* the rate in force, in baud (9600 for the fallback), told once when it changes; no more than once a second */
+static void serialRate(struct LisaMachine *m)
+{
+    uint32_t baud, us = lisaSccCharUs(&m->scc, LISA_SCC_B, &baud);
+
+    if (us == 0) {
+        baud = 9600;
+    }
+    if (baud != m->serialb_baud && m->serialb_now - m->serialb_rate_at >= SB_RATE_LOG_US) {
+        m->serialb_baud = baud;
+        m->serialb_rate_at = m->serialb_now;
+        if (us != 0) {
+            logf_(m, "lisa: FujiNet: Serial B paced at %u baud, as the Lisa set it (%u us a character)", baud, us);
+        } else {
+            logf_(m, "lisa: FujiNet: Serial B paced at %u baud: the Lisa has set no rate for it", baud, 0);
+        }
+    }
+}
+
 void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
 {
+    uint32_t byte_us;
+
     m->serialb_now = micros;
     serialHook(m);
     if (!m->serialb_fujinet) {
         serialClear(m);
+        m->serialb_quiet = 1;
         return;
     }
     if (m->serialb_lisa_count != 0 && !lisaSccReceiving(&m->scc, LISA_SCC_B)) {
@@ -1481,21 +1513,30 @@ void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
         m->serialb_lisa_head = m->serialb_lisa_count = 0;
         return;
     }
+    serialRate(m);
     if (m->serialb_lisa_count == 0) {
+        m->serialb_quiet = 1;
         return;
     }
-    /* a line at 9600 baud: each byte a byte's time after the last, or now if the line was quiet longer */
-    if (m->serialb_due + LISA_SERIALB_BYTE_US <= micros) {
+    /* a line at the rate the Lisa has set (9600 baud if it has set none): each byte a character's time after the
+       last, or now if the line was quiet before it; and what a stall (a full FIFO, a host that did not look) has
+       made due is no more than the three characters the FIFO holds */
+    byte_us = lisaSerialByteUs(m);
+    if (m->serialb_quiet && m->serialb_due < micros) {
         m->serialb_due = micros;
+    } else if (micros > m->serialb_due + 3ull * byte_us) {
+        m->serialb_due = micros - 3ull * byte_us;
     }
-    if (micros < m->serialb_due ||
-            !lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
-        return;                     /* not yet, or the FIFO is full: it waits */
+    m->serialb_quiet = 0;
+    /* as many as are due: a host that looks only each millisecond has two characters due at 19200 baud. Never
+       into a full FIFO: that byte waits, and so does the line */
+    while (m->serialb_lisa_count != 0 && micros >= m->serialb_due &&
+            lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
+        m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
+        m->serialb_lisa_count--;
+        m->serialb_out++;
+        m->serialb_due += byte_us;
     }
-    m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
-    m->serialb_lisa_count--;
-    m->serialb_out++;
-    m->serialb_due += LISA_SERIALB_BYTE_US;
 }
 
 /* the native call (lisa_board.h): the block at A0 to the host and back; the block's status */

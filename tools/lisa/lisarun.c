@@ -1270,12 +1270,14 @@ int main(int argc, char **argv)
             }
             serFlush();
         } else if (fujinet) {
-            /* 10 ms of the Lisa's time in steps of one character's time at 9600 baud, Serial B's FujiNet looked
-               at before each by the Lisa's own clock: the pace its driver sees, however fast lisarun runs */
-            uint32_t step = (uint32_t)((uint64_t)LISA_CPU_HZ * LISA_SERIALB_BYTE_US / 1000000u), done;
+            /* 10 ms of the Lisa's time in steps of one character's time at the rate the Lisa has set (9600 baud
+               if none), Serial B's FujiNet looked at before each by the Lisa's own clock: the pace its driver
+               sees, however fast lisarun runs */
+            uint32_t step, done;
 
             for (done = 0; done < LISA_CPU_HZ / 100; done += step) {
                 lisaSerialTick(&m, machineMicros(&m));
+                step = (uint32_t)((uint64_t)LISA_CPU_HZ * lisaSerialByteUs(&m) / 1000000u);
                 lisaRun(&m, LISA_CPU_HZ / 100 - done < step ? LISA_CPU_HZ / 100 - done : step);
             }
         } else {
