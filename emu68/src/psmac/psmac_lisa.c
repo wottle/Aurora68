@@ -1739,6 +1739,7 @@ static volatile int64_t ntp_local;          /* local seconds from 1970 at the co
 static volatile int64_t ntp_utc;            /* and UTC's, for Serial B's FujiNet (serialbTime) */
 static volatile uint64_t ntp_at;
 static volatile int ntp_summer;
+static volatile uint32_t ntp_lock;          /* odd while core 3 writes the four above (ntpRead) */
 static char ntp_from[72];
 
 static void zoneText(char *out, int32_t east)
@@ -1827,11 +1828,32 @@ static void ntpService(void)
         ntp_from[k] = from[k];
     }
     ntp_from[k] = 0;
+    __atomic_store_n(&ntp_lock, ntp_lock + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     ntp_local = utc + east;
     ntp_utc = utc;
     ntp_at = at;
     ntp_summer = summer;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&ntp_lock, ntp_lock + 1, __ATOMIC_RELAXED);
     __atomic_store_n(&ntp_seq, seq, __ATOMIC_RELEASE);
+}
+
+/* Core 0: the network time's values as core 3 last wrote them, never half of one answer and half of the next (a
+   seqlock: read again while ntp_lock is odd or changed during the read) */
+static void ntpRead(int64_t *local, int64_t *utc, uint64_t *at, int *summer)
+{
+    uint32_t before, after;
+
+    do {
+        before = __atomic_load_n(&ntp_lock, __ATOMIC_ACQUIRE);
+        *local = ntp_local;
+        *utc = ntp_utc;
+        *at = ntp_at;
+        *summer = ntp_summer;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        after = __atomic_load_n(&ntp_lock, __ATOMIC_RELAXED);
+    } while ((before & 1) != 0 || before != after);
 }
 
 /* Core 0, from clockService: a new network time becomes the real time */
@@ -1845,8 +1867,13 @@ static void ntpTake(void)
         return;
     }
     ntp_taken = seq;
+    int64_t local, utc;
+    uint64_t at;
+    int summer;
+
+    ntpRead(&local, &utc, &at, &summer);
     uint64_t now = psmac_counter();
-    int64_t local = ntp_local + (int64_t)((now - ntp_at) / counterFrequency());
+    local += (int64_t)((now - at) / counterFrequency());
 
     lisaDateFormat(local, text);
     text[19] = 0;
@@ -1865,10 +1892,10 @@ static void ntpTake(void)
         int64_t moved = local - before;
 
         kprintf("[LISA] clock: %s from the network (%s), %s%s; the clock moved %s%lld s\n", text, ntp_from,
-                ntp_zone_text, ntp_summer ? ", summer time" : "", moved >= 0 ? "+" : "", (long long)moved);
+                ntp_zone_text, summer ? ", summer time" : "", moved >= 0 ? "+" : "", (long long)moved);
     } else {
         kprintf("[LISA] clock: %s from the network (%s), %s%s\n", text, ntp_from, ntp_zone_text,
-                ntp_summer ? ", summer time" : "");
+                summer ? ", summer time" : "");
     }
 }
 
@@ -1888,7 +1915,12 @@ static uint32_t serialbTime(struct LisaMachine *m)
     if (__atomic_load_n(&ntp_seq, __ATOMIC_ACQUIRE) == 0) {
         return 0;
     }
-    int64_t t = ntp_utc + (int64_t)((psmac_counter() - ntp_at) / counterFrequency());
+    int64_t local, utc;
+    uint64_t at;
+    int summer;
+
+    ntpRead(&local, &utc, &at, &summer);
+    int64_t t = utc + (int64_t)((psmac_counter() - at) / counterFrequency());
 
     return t > 0 && t <= 0xffffffffll ? (uint32_t)t : 0;
 }
