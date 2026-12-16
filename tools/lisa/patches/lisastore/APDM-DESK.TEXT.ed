@@ -1,0 +1,53 @@
+3281a
+  theOffset := offset;   { LisaNet: AskCatalog reads theOffset }
+.
+3275c
+  fcDupIcon:      BEGIN           { LisaNet: the Desk must be active for its alerts }
+                  IF NOT LnDeskActive THEN EXIT(DoCatalogEvent);   { it comes back once the Desk is }
+                  DoDupIcon (err, paramHdl, theName);
+                  END;
+  fcMakeTool:     IF paramHdl^^.theDf < 0 THEN    { LisaNet: a probe: say what this Desk can do }
+                     BEGIN
+                     err := 0;
+                     theName := 'LISANET 1 MAKE UPDATE DUPICON';
+                     END
+                  ELSE BEGIN      { LisaNet: install a Lisa Store bundle }
+                  IF NOT LnDeskActive THEN EXIT(DoCatalogEvent);   { it comes back once the Desk is }
+                  IF paramHdl^^.theDf > 0 THEN   { LisaNet: update that installed tool }
+                     BEGIN
+                     DoUpdTool (err, paramHdl);
+                     theName := '';
+                     END
+                  ELSE
+                     DoMakeTool (err, paramHdl, theName);
+                  END;
+  OTHERWISE       err := fceBadEventType;
+.
+3268a
+err := 0;
+offset := 0;
+.
+3252a
+{$I APDM/LNDUP.TEXT }   { LisaNet: DoDupIcon, the fcDupIcon handler }
+{$I APDM/LNMAKE.TEXT }  { LisaNet: DoMakeTool, the fcMakeTool handler }
+{$I APDM/LNUPD.TEXT }   { LisaNet: DoUpdTool and TryUpdTool, fcMakeTool with theDf = a tool number }
+
+.
+3091a
+         IF updPend THEN TryUpdTool;   { LisaNet }
+.
+3080a
+      IF updPend THEN TryUpdTool;   { LisaNet: an update whose tool may have finished }
+.
+3072a
+updPend := FALSE;            { LisaNet: no update waiting }
+.
+724a
+  FORWARD;
+PROCEDURE TryUpdTool;              { LisaNet: in APDM/LNUPD }
+.
+538a
+    updPend:            BOOLEAN;  { LisaNet: an update (LNUPD) waits for its tool to finish }
+    updTool:            LONGINT;  { LisaNet: its tool number }
+    updPath:            Pathname; { LisaNet: its bundle file }
+.

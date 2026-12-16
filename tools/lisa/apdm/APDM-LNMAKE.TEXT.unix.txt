@@ -1,0 +1,351 @@
+{$S flrCopy }
+PROCEDURE DoMakeTool (VAR err: INTEGER; paramHdl: hFilerExt; VAR newPrefix: Pathname);
+
+{ LisaNet addition (personal, educational build; not Apple's).  Handles fcMakeTool:
+  installs a Lisa Store bundle, a file that holds a tool with its stationery,
+  documents and folders, each with its catalog record and its diskfiles and labels
+  (the format is described in the Lisa Catalog's tools/lisa_bundle.py).  Lisa Store
+  downloads the bundle to a file; this adds each object to the catalog with a new
+  id, as a drag would, and writes its diskfiles.  If anything fails, the objects
+  made so far are shredded again.  The bundle file is only read.
+    thePrefix  in:  the bundle file's pathname, e.g. -#12-LSTORE.BUNDLE
+    theResult  in:  the destination disk, '-device-' or 'device', or '' for the
+                    startup disk.  The objects go on the top level of that disk.
+    err        out: 0, or why it failed.  9721: no such disk; 9722: the tool is
+                    already on the disk; 9723: not a bundle, or a damaged one;
+                    9724: too many objects; else the OS error.
+    newPrefix  out: the first object's diskfile prefix, e.g. -#12-(T205) with braces }
+
+CONST maxObj  = 64;
+      bufSize = 2048;
+
+TYPE  PInt  = ^INTEGER;
+      PLong = ^LONGINT;
+      PEnam = ^E_Name;
+      PFmax = ^FMaxStr;
+      LnBuf = PACKED ARRAY [0..2047] OF CHAR;
+      PBuf  = ^LnBuf;
+
+VAR buf:      LnBuf;
+    bufAt:    LONGINT;
+    bRef:     INTEGER;
+    bPath:    Pathname;
+    osErr:    INTEGER;
+    actual:   LONGINT;
+    nObjs:    INTEGER;
+    nFils:    INTEGER;
+    hdTool:   LONGINT;
+    docsOnly: BOOLEAN;
+    title:    FMaxStr;
+    newIds:   ARRAY [1..maxObj] OF LONGINT;
+    oldIds:   ARRAY [1..maxObj] OF LONGINT;
+    kinds:    ARRAY [1..maxObj] OF INTEGER;
+    tools:    ARRAY [1..maxObj] OF LONGINT;
+    parents:  ARRAY [1..maxObj] OF LONGINT;
+    made:     INTEGER;
+    i, j, k:  INTEGER;
+    oCount:   INTEGER;
+    catRec:   TcatRec;
+    rid:      TcatRID;
+    dVolHdl:  TentryHdl;
+    devHdl:   TentryHdl;
+    devName:  E_Name;
+    want:     Pathname;
+    pCatRec:  PtrCatRec;
+    recLen:   INTEGER;
+    dObj:     ObjectHandle;
+    newObj:   ObjectHandle;
+    objName:  FMaxStr;
+    dstName:  FMaxStr;
+    fObj:     INTEGER;
+    fLab:     INTEGER;
+    fSize:    LONGINT;
+    left:     LONGINT;
+    chunk:    LONGINT;
+    keep:     LONGINT;
+    fRef:     INTEGER;
+    fPath:    Pathname;
+    fName:    E_Name;
+    suffix:   E_Name;
+    labBuf:   LnBuf;
+    pe:       PEnam;
+    pf:       PFmax;
+    pb:       PBuf;
+    dtm, dtc: LONGINT;
+    waiting:  BOOLEAN;
+
+  FUNCTION FindDev (name: Pathname): TentryHdl;
+  { the device entry for a device name, or for 'lower'/'upper'; NIL if none }
+  VAR dHdl, found: TentryHdl;
+  BEGIN
+  DownShift (@name);
+  found := NIL;
+  dHdl := firstDev;
+  WHILE (dHdl <> NIL) AND (found = NIL) DO
+     BEGIN
+     IF name = dHdl^^.nameHdl^^ THEN found := dHdl;
+     dHdl := dHdl^^.nextHdl;
+     END;
+  IF found = NIL THEN
+     IF name = 'lower' THEN found := lTwigHdl
+     ELSE IF name = 'upper' THEN found := uTwigHdl;
+  FindDev := found;
+  END;
+
+  FUNCTION Get16 (off: INTEGER): INTEGER;
+  VAR p: PInt;
+  BEGIN
+  p := POINTER(ORD(@buf) + off);
+  Get16 := p^;
+  END;
+
+  FUNCTION Get32 (off: INTEGER): LONGINT;
+  VAR p: PLong;
+  BEGIN
+  p := POINTER(ORD(@buf) + off);
+  Get32 := p^;
+  END;
+
+  PROCEDURE ReadBlk (count: LONGINT);
+  { reads the next count bytes of the bundle into buf; count is at most bufSize }
+  BEGIN
+  Read_Data (osErr, bRef, ORD(@buf), count, actual, sequential, 0);
+  IF (osErr <= 0) AND (actual <> count) THEN osErr := 9723;
+  END;
+
+  PROCEDURE Fail (code: INTEGER);
+  { undoes the objects made so far, newest first, and returns code }
+  VAR n, e: INTEGER;
+  BEGIN
+  IF waiting THEN EndWaitAlert;
+  IF fRef >= 0 THEN Close_Object (e, fRef);
+  FOR n := made DOWNTO 1 DO
+     BEGIN
+     rid.fatherID := parents[n];
+     rid.uniqueID := newIds[n];
+     IF ShredObject (dVolHdl, rid, FALSE, TRUE) THEN;
+     END;
+  Close_Object (e, bRef);
+  IF made > 0 THEN
+     BEGIN
+     dVolHdl^^.flush := TRUE;
+     UpdateAll;
+     END;
+  err := code;
+  EXIT (DoMakeTool);
+  END;
+
+  FUNCTION MapParnt (old: LONGINT): LONGINT;
+  { the new id of the bundle object whose old id is old; idDisk for 0 }
+  VAR n: INTEGER;
+      p: LONGINT;
+  BEGIN
+  p := idDisk;
+  FOR n := 1 TO made DO IF oldIds[n] = old THEN p := newIds[n];
+  MapParnt := p;
+  END;
+
+BEGIN
+{$IFC flrDebug } IF trcCalls THEN ALogCall; {$ENDC};
+IF trcFiler THEN WRITELN('DoMakeTool: ',paramHdl^^.thePrefix,' to ',paramHdl^^.theResult);
+newPrefix := '';
+made := 0;
+fRef := -1;
+waiting := FALSE;
+
+{ the destination disk }
+want := paramHdl^^.theResult;
+IF LENGTH(want) = 0 THEN
+   dVolHdl := bootVol
+ELSE
+   BEGIN
+   IF want[1] = '-' THEN want := COPY(want, 2, LENGTH(want)-1);
+   IF LENGTH(want) > 0 THEN
+      IF want[LENGTH(want)] = '-' THEN want := COPY(want, 1, LENGTH(want)-1);
+   devHdl := FindDev(want);
+   dVolHdl := NIL;
+   IF devHdl <> NIL THEN dVolHdl := devHdl^^.volHdl;
+   END;
+IF dVolHdl = NIL THEN
+   BEGIN
+   err := 9721;
+   EXIT(DoMakeTool);
+   END;
+devName := dVolHdl^^.devHdl^^.nameHdl^^;
+
+{ the bundle's header }
+bPath := paramHdl^^.thePrefix;
+Open (osErr, bPath, bRef, [dRead]);
+IF osErr > 0 THEN
+   BEGIN
+   err := osErr;
+   EXIT(DoMakeTool);
+   END;
+ReadBlk (512);
+IF osErr > 0 THEN Fail (osErr);
+IF (buf[0] <> 'L') OR (buf[1] <> 'S') OR (buf[2] <> 'B') OR (buf[3] <> 'U')
+OR (buf[4] <> 'N') OR (buf[5] <> 'D') OR (buf[6] <> 'L') OR (buf[7] <> 'E')
+OR (Get16(8) <> 1) THEN Fail (9723);
+nObjs := Get16(10);
+nFils := Get16(12);
+docsOnly := ODD(Get16(14));
+hdTool := Get32(16);
+IF (nObjs < 1) OR (nFils < 0) OR (hdTool <= 0) THEN Fail (9723);
+IF nObjs > maxObj THEN Fail (9724);
+pf := POINTER(ORD(@buf) + 24);
+title := pf^;
+
+{ one tool per disk, as for a drag }
+IF NOT docsOnly THEN
+   IF ObjInCat (dVolHdl, '', toolSet, hdTool, pCatRec) THEN Fail (9722);
+
+GetObjName (dVolHdl, diskCatRID, dstName);
+ParamAlert (CONCAT('"',title,'"'), dstName, '');
+WaitAlert (flrAlert, 101);
+waiting := TRUE;
+
+{ the objects, parents first, two to a block }
+oCount := 0;
+WHILE oCount < nObjs DO
+   BEGIN
+   ReadBlk (512);
+   IF osErr > 0 THEN Fail (osErr);
+   FOR k := 0 TO 1 DO
+      IF oCount < nObjs THEN
+         BEGIN
+         oCount := oCount + 1;
+         j := k * 256;
+         recLen := Get16(j + 20);
+         IF (recLen < 56) OR (recLen > 128) OR (recLen > SIZEOF(TcatRec)) THEN Fail (9723);
+         catRec := blankCatRec;
+         pb := POINTER(ORD(@buf) + j + 128);   { a packed element cannot be a VAR parameter }
+         MoveLeft (pb^, catRec, recLen);
+         catRec.parentID := MapParnt (Get32(j + 8));
+         catRec.split := nullInt2;
+         catRec.props[iconPassWd] := FALSE;
+         AddCatRec (osErr, dVolHdl, catRec, TRUE, rid);
+         IF osErr > 0 THEN Fail (osErr);
+         made := made + 1;
+         oldIds[made] := Get32(j + 4);
+         newIds[made] := rid.uniqueID;
+         parents[made] := catRec.parentID;
+         kinds[made] := catRec.objKind;
+         tools[made] := catRec.toolID;
+         IF catRec.objKind = folderKind THEN
+            BEGIN
+            MakeFolder (osErr, dVolHdl, rid, NIL, rid);
+            IF osErr > 0 THEN Fail (osErr);
+            END;
+         END;
+   END;
+FlushCat (dVolHdl);
+
+{ the files: a header block, then the data in whole blocks }
+FOR i := 1 TO nFils DO
+   BEGIN
+   ReadBlk (512);
+   IF osErr > 0 THEN Fail (osErr);
+   fObj := Get16(0);
+   fLab := Get16(2);
+   fSize := Get32(4);
+   pe := POINTER(ORD(@buf) + 50);
+   suffix := pe^;
+   IF (fObj < 1) OR (fObj > made) OR (fLab < 0) OR (fLab > 128) OR (fSize < 0) THEN Fail (9723);
+   pb := POINTER(ORD(@buf) + 128);
+   MoveLeft (pb^, labBuf, fLab);
+   fRef := -1;
+   IF kinds[fObj] <> folderKind THEN   { MakeFolder made the folder's diskfile }
+      BEGIN
+      IF kinds[fObj] IN toolSet THEN
+         BuildToolName (tools[fObj], fName)
+      ELSE
+         BuildDocName (newIds[fObj], tools[fObj], fName);
+      fPath := CONCAT('-', devName, '-', fName, suffix);
+      Make_File (osErr, fPath, max_Label_Size);
+      IF osErr > 0 THEN Fail (osErr);
+      Open (osErr, fPath, fRef, [dWrite, append]);
+      IF osErr > 0 THEN Fail (osErr);
+      IF fLab > 0 THEN
+         BEGIN
+         Write_Label (osErr, fPath, ORD(@labBuf), fLab, actual);
+         IF osErr > 0 THEN Fail (osErr);
+         END;
+      END;
+   left := ((fSize + 511) DIV 512) * 512;    { the data, padded to a block }
+   keep := fSize;
+   WHILE left > 0 DO
+      BEGIN
+      chunk := left;
+      IF chunk > bufSize THEN chunk := bufSize;
+      ReadBlk (chunk);
+      IF osErr > 0 THEN Fail (osErr);
+      left := left - chunk;
+      IF chunk > keep THEN chunk := keep;
+      keep := keep - chunk;
+      IF (fRef >= 0) AND (chunk > 0) THEN
+         BEGIN
+         Write_Data (osErr, fRef, ORD(@buf), chunk, actual, sequential, 0);
+         IF (osErr <= 0) AND (actual <> chunk) THEN osErr := 9723;
+         IF osErr > 0 THEN Fail (osErr);
+         END;
+      END;
+   IF fRef >= 0 THEN
+      BEGIN
+      Close_Object (osErr, fRef);
+      fRef := -1;
+      IF osErr > 0 THEN Fail (osErr);
+      END;
+   END;
+Close_Object (osErr, bRef);
+
+{ the sizes as they are on this disk, contents before their folders }
+FOR i := made DOWNTO 1 DO
+   BEGIN
+   rid.fatherID := parents[i];
+   rid.uniqueID := newIds[i];
+   GetCatRec (osErr, dVolHdl, rid, catRec);
+   IF osErr <= 0 THEN
+      BEGIN
+      catRec.objSize := ObjectSize (dVolHdl, rid, NIL, FALSE, dtm, dtc);
+      UpdCatRec (osErr, dVolHdl, rid, catRec);
+      END;
+   END;
+EndWaitAlert;
+waiting := FALSE;
+err := 0;
+dVolHdl^^.flush := TRUE;
+FlushCat (dVolHdl);
+UpdateAll;
+
+{ display the new icons if the disk's window is open, as PasteRef does }
+dObj := ObjFromVol(dVolHdl);
+IF dObj <> nilObject THEN IF dObj^^.isOpen THEN
+   BEGIN
+   FOR i := 1 TO made DO IF parents[i] = idDisk THEN
+      BEGIN
+      rid.fatherID := idDisk;
+      rid.uniqueID := newIds[i];
+      GetCatRec (osErr, dVolHdl, rid, catRec);
+      IF osErr <= 0 THEN
+         BEGIN
+         ChoosePos(dObj, catRec.closedPt);
+         UpdCatRec(osErr, dVolHdl, rid, catRec);
+         ExtObjName(catRec, objName);
+         WITH catRec DO
+            newObj := MakeObject(dObj, objName, objKind, toolId, closedPt, openRect,
+                                 hilited, view, dVolHdl, rid, created, modified, objSize,
+                                 split<>nullInt2, props[iconPassWd]);
+         IF dObj^^.viewMode = spatialView THEN DrawObject(newObj);
+         END;
+      END;
+   IF dObj^^.viewMode <> spatialView THEN
+      BEGIN
+      SortContents(dObj, dObj^^.viewMode);
+      DrawContents(dObj);
+      END;
+   END;
+
+rid.fatherID := parents[1];
+rid.uniqueID := newIds[1];
+GetObjPrefix (dVolHdl, rid, newPrefix, TRUE);
+END;

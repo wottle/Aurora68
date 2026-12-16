@@ -22,7 +22,7 @@
 # point: half of that was the Desktop Manager, Apple's program from the disks, which holds 720 by 364 as two
 # constants. With --desktop it is now built from source as well (lisa-filer.sh), after the library.
 #
-#   tools/lisa/build-lisa-os.sh --home DIR | --roms DIR --src DIR --workshop DIR --office DIR --out DIR [--software DIR|off] [--cpu 68020|68030] [--ram N] [--years stand-in|YYYY] [--osversion A.B.C] [--disk 10|15|16..127] [--bigdisk] [--desktop WxH[,tall]] [--tool off|LIST] [--names off] [--switches source] [--edits RULES]... [--speed N] [--fetch LIST] [--native-net FILE|off] [--check] [--fresh]
+#   tools/lisa/build-lisa-os.sh --home DIR | --roms DIR --src DIR --workshop DIR --office DIR --out DIR [--software DIR|off] [--cpu 68020|68030] [--ram N] [--years stand-in|YYYY] [--osversion A.B.C] [--disk 10|15|16..127] [--bigdisk] [--desktop WxH[,tall]] [--store] [--tool off|LIST] [--names off] [--switches source] [--edits RULES]... [--speed N] [--fetch LIST] [--native-net FILE|off] [--check] [--fresh]
 #
 #   --roms DIR      the Lisa's ROMs, files with their part numbers in their names: 341-0175 and 341-0176 (the
 #                   boot ROM), 341-0290 (the floppy controller's) and 342-0172 (the floppy state machine's PROM)
@@ -76,6 +76,10 @@
 #                   (they come out wide and low); 1024x512,tall says the pixels are the Lisa's shape, half
 #                   as tall again as wide, and the Pi shows it as 1024 by 768. No Lisa has such a screen:
 #                   it is Aurora68's. Not for the Workshop, whose console writes 90 bytes to the line
+#   --store         with --desktop: the Desktop Manager is built with the owner's Office System 3.2 additions
+#                   (tools/lisa/lisa-filer.sh --store): it answers FilerComm's fcDupIcon and fcMakeTool, so
+#                   Lisa Store copies a tool from a diskette, or installs or updates one it has fetched, with
+#                   no diskette. Lisa Store itself goes on the disk as any application does (--software)
 #   --osversion     a version of one's own for the kernel, A.B.C (A from 1 to 327, B and C one digit), in
 #                   place of the release's 13.3.1; Aurora68's tool shows it
 #   --tool          off leaves Aurora68's own tools out; the default builds them on the Workshop and puts
@@ -119,7 +123,7 @@
 # --fetch needs curl.
 set -e
 top=$(cd "$(dirname "$0")/../.." && pwd)
-roms= src= workshop= office= software= out= cpu=68000 ram=2 years=real owntool=on names=on switches=release edits= speed= check=0 fresh=0 fetch= home= osversion= disk=5 vsrom= bigdisk=0 desktop= nativenet=
+roms= src= workshop= office= software= out= cpu=68000 ram=2 years=real owntool=on names=on switches=release edits= speed= check=0 fresh=0 fetch= home= osversion= disk=5 vsrom= bigdisk=0 desktop= store=0 storeopt= nativenet=
 usage() {
     sed -n '/^#   tools\/lisa\/build-lisa-os.sh/p' "$0" | sed 's/^# *//' >&2
     exit 2
@@ -139,6 +143,7 @@ while [ $# -gt 0 ]; do
     --disk) disk=$2; shift 2 ;;
     --bigdisk) bigdisk=1; shift ;;
     --desktop) desktop=$2; shift 2 ;;
+    --store) store=1; shift ;;
     --vsrom) vsrom=$2; shift 2 ;;
     --tool) owntool=$2; shift 2 ;;
     --names) names=$2; shift 2 ;;
@@ -237,6 +242,7 @@ case "$disk" in
        miss "--disk is 5, 10, 15 or 16 to 127 (MB)"
    fi ;;
 esac
+[ "$store" = 0 ] || [ -n "$desktop" ] || miss "--store builds the Desktop Manager from source, which only --desktop does for now: give both"
 if [ -n "$desktop" ]; then
     deskw=$(echo "$desktop" | sed -n -E 's/^([0-9]{3,4})x([0-9]{3,4})(,tall|,square)?$/\1/p')
     deskh=$(echo "$desktop" | sed -n -E 's/^([0-9]{3,4})x([0-9]{3,4})(,tall|,square)?$/\2/p')
@@ -687,6 +693,10 @@ if [ -n "$desktop" ]; then
     line="filer $(cksum < "$out/syslib/made.txt" | awk '{print $1}') $(stamp "$t/lisa-filer.sh" "$t/scripts/filer-build.lsc" \
         "$t/lisasrc.py" "$t/lisaedit.py" "$t/lisaput.py" "$t/lisafs.py" "$t/lisatext.py" "$t/lisascript.c" \
         "$t"/edits/filer.edits "$t"/edits/desktop-filer.edits "$top_src"/APPS/APDM/*)"
+    if [ "$store" = 1 ]; then
+        line="$line store $(stamp "$t"/edits/lisastore.edits "$t"/apdm/*)"
+        storeopt=--store
+    fi
     if done_already filer "$line" && [ -f "$out/filer/filer.obj" ]; then
         echo "build-lisa-os: for --desktop: the Desktop Manager built from source is already in $out/filer"
     else
@@ -694,7 +704,7 @@ if [ -n "$desktop" ]; then
         mkdir -p "$out/filer"
         rm -f "$out/filer/made.txt" "$out/filer/filer.obj"
         sh "$top/tools/lisa/lisa-filer.sh" --roms "$roms" --src "$top_src" --build "$out/syslib/lib-profile.dc42" \
-            --pm "$out/syslib/lib-pm.bin" --out "$out/filer" --desktop ${speed:+--speed "$speed"} > "$out/filer/build.txt"
+            --pm "$out/syslib/lib-pm.bin" --out "$out/filer" --desktop $storeopt ${speed:+--speed "$speed"} > "$out/filer/build.txt"
         grep -e '^lisa-filer: [0-9]* segments' -e '^lisa-filer: each of' "$out/filer/build.txt" | sed 's/^lisa-filer: /  /'
         echo "$line" > "$out/filer/made.txt"
     fi

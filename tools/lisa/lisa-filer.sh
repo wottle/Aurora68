@@ -14,7 +14,7 @@
 # release (APPS/APDM); what it needs of the libraries is their interfaces, which the Workshop's own copies
 # carry, and three small units that are in no library, which are compiled first.
 #
-#   tools/lisa/lisa-filer.sh --roms DIR --src DIR --build FILE --pm FILE --out DIR [--desktop] [--office FILE] [--speed N]
+#   tools/lisa/lisa-filer.sh --roms DIR --src DIR --build FILE --pm FILE --out DIR [--desktop] [--store] [--office FILE] [--speed N]
 #
 # --src is the top of the release (the folder holding APPS and LISA_OS). --build is a Workshop ProFile with the
 # release's exec files that compile and assemble on it, as the library's build leaves one (lib-profile.dc42 from
@@ -34,9 +34,16 @@
 # the release's byte for byte and nine are a few bytes longer or shorter.) With --desktop it is built with
 # tools/lisa/edits/desktop-filer.edits and takes the screen's size from LisaGraf. Like everything built from
 # Apple's source, the result stays on the owner's computer.
+#
+# With --store (15 December 2026) it is built with the owner's Office System 3.2 additions as well: the
+# Desktop Manager answers FilerComm's fcDupIcon (copy a tool from a diskette, as Duplicate does) and fcMakeTool
+# (install, or update, a Lisa Store bundle with no diskette at all), which Apple's FilerComm declares and its
+# Desktop Manager never answered. The additions are new code, in tools/lisa/apdm (the files the Desk includes),
+# and three dozen lines of tools/lisa/edits/lisastore.edits that call them (tools/lisa/lisa-store-sync.sh makes
+# both from the owner's working copy).
 set -e
 top=$(cd "$(dirname "$0")/../.." && pwd)
-roms= src= build= pm= office= out= speed=16 desktop=0
+roms= src= build= pm= office= out= speed=16 desktop=0 store=0
 while [ $# -gt 0 ]; do
     case "$1" in
     --roms) roms=$2; shift 2 ;;
@@ -47,6 +54,7 @@ while [ $# -gt 0 ]; do
     --out) out=$2; shift 2 ;;
     --speed) speed=$2; shift 2 ;;
     --desktop) desktop=1; shift ;;
+    --store) store=1; shift ;;
     *) echo "lisa-filer: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -56,6 +64,7 @@ if [ -z "$roms" ] || [ -z "$src" ] || [ -z "$build" ] || [ -z "$pm" ] || [ -z "$
 fi
 edits="--edits $top/tools/lisa/edits/filer.edits"
 [ "$desktop" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/desktop-filer.edits"
+[ "$store" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/lisastore.edits"
 # a file of the release by its folder and its name, whatever case the copy has it in
 rel() {
     found=$(ls "$src/$1" 2> /dev/null | grep -i -x "$2" | head -n 1)
@@ -102,6 +111,7 @@ rm -f "$out/filer.obj" "$out/map.txt"
 #    the build's ProFile
 rm -f "$out"/pick/*.unix.txt
 cp "$src"/APPS/APDM/*.unix.txt "$syscall" "$psyscall" "$ppaslibc" "$out/pick/"
+[ "$store" = 0 ] || cp "$top"/tools/lisa/apdm/APDM-*.TEXT.unix.txt "$out/pick/"
 # shellcheck disable=SC2086 # $edits holds --edits FILE pairs (file names without spaces)
 $py "$top/tools/lisa/lisasrc.py" prepare "$out/src" $edits "$out/pick"
 $fs "$build" > "$out/build-files.txt"
@@ -146,7 +156,9 @@ rm -f "$out/map.text"
 # 3. the segments' lengths beside the ones the release's own link map gives: the same, built as the release
 #    has it; with our rules, the ones that hold a changed routine or a call of one are a few bytes longer
 if [ -n "$linkmap" ]; then
-    $py - "$out/map.txt" "$linkmap" "$desktop" << 'EOF'
+    changed=$desktop
+    [ "$store" = 0 ] || changed=1
+    $py - "$out/map.txt" "$linkmap" "$changed" << 'EOF'
 import re
 import sys
 
@@ -177,7 +189,7 @@ fi
 
 # 4. built as the release has it: beside the Desktop Manager on an Office System's disk (Apple's is packed, so
 #    through the system's unpacking table). With our rules every segment differs, by the two routines added
-if [ -n "$office" ] && [ "$desktop" = 0 ]; then
+if [ -n "$office" ] && [ "$desktop" = 0 ] && [ "$store" = 0 ]; then
     $fs "$office" get 'shell.Office System' "$out/shell.apple"
     $fs "$office" get system.unpack "$out/unpack.apple"
     $py "$top/tools/lisa/lisaobj.py" code "$out/filer.obj" > "$out/code-ours.txt"

@@ -1,0 +1,157 @@
+{$S flrCopy }
+FUNCTION LnDeskActive: BOOLEAN;
+{ LisaNet: TRUE when the Desk is the active process.  Otherwise it asks to become
+  active and puts curEvent back in its own queue, to be handled again once it is:
+  the Desk's alerts need it active. }
+BEGIN
+LnDeskActive := activeProcess = filerProcess;
+IF activeProcess <> filerProcess THEN
+   BEGIN
+   MakeObjActive(deskObject);           { request "activeness" }
+   SendEvent(curEvent, filerProcess);   { re-queue the event for myself }
+   END;
+END;
+
+PROCEDURE DoDupIcon (VAR err: INTEGER; paramHdl: hFilerExt; VAR newPrefix: Pathname);
+
+{ LisaNet addition (personal, educational build; not Apple's).  Handles fcDupIcon:
+  an application asks the Desktop Manager to duplicate an object onto a disk, as if
+  the user had chosen Duplicate and dragged the copy there.  The copy is made by
+  XferObject, the same as for a drag or an icon paste (PasteRef), so the catalog,
+  the labels, new document numbers and the one-tool-per-disk rule all behave the same.
+    thePrefix  in:  the source's diskfile prefix, '-device-' + tool prefix, e.g. -lower-(T204),
+                    written with braces, not parentheses
+    theResult  in:  the destination disk, '-device-' or 'device', or '' for the
+                    startup disk.  The copy goes on the top level of that disk.
+    err        out: 0, or why it failed (the user has been told with an alert when the
+                    copy itself failed).  9720: no such source disk; 9721: no such
+                    destination disk; 972: the object is not on the source disk.
+    newPrefix  out: the new object's diskfile prefix
+  A device name is the Desktop Manager's own (from the configuration), or 'lower' or
+  'upper' for the diskette drives it knows as such. }
+
+VAR catRec:   TcatRec;
+    dCatRID:  TcatRID;
+    devHdl:   TentryHdl;
+    diskGone: BOOLEAN;
+    dObj:     ObjectHandle;
+    dstName:  FMaxStr;
+    dVolHdl:  TentryHdl;
+    newObj:   ObjectHandle;
+    objName:  FMaxStr;
+    offset:   INTEGER;
+    sCatRID:  TcatRID;
+    srcName:  FMaxStr;
+    sVolHdl:  TentryHdl;
+    want:     Pathname;
+    src:      Pathname;
+    rest:     Pathname;
+    i:        INTEGER;
+
+  FUNCTION FindDev (name: Pathname): TentryHdl;
+  { the device entry for a device name, or for 'lower'/'upper'; NIL if none }
+  VAR dHdl, found: TentryHdl;
+  BEGIN
+  DownShift (@name);
+  found := NIL;
+  dHdl := firstDev;
+  WHILE (dHdl <> NIL) AND (found = NIL) DO
+     BEGIN
+     IF name = dHdl^^.nameHdl^^ THEN found := dHdl;
+     dHdl := dHdl^^.nextHdl;
+     END;
+  IF found = NIL THEN
+     IF name = 'lower' THEN found := lTwigHdl
+     ELSE IF name = 'upper' THEN found := uTwigHdl;
+  FindDev := found;
+  END;
+
+BEGIN
+{$IFC flrDebug } IF trcCalls THEN ALogCall; {$ENDC};
+IF trcFiler THEN WRITELN('DoDupIcon: ',paramHdl^^.thePrefix,' to ',paramHdl^^.theResult);
+newPrefix := '';
+
+{ the source disk: put the device's real name into the prefix }
+src := paramHdl^^.thePrefix;
+err := fceInvalidParam;
+IF LENGTH(src) < 4 THEN EXIT(DoDupIcon);
+IF src[1] <> '-' THEN EXIT(DoDupIcon);
+rest := COPY(src, 2, LENGTH(src)-1);
+i := POS('-', rest);
+IF i < 2 THEN EXIT(DoDupIcon);
+want := COPY(rest, 1, i-1);
+rest := COPY(rest, i, LENGTH(rest)-i+1);
+devHdl := FindDev(want);
+err := 9720;
+IF devHdl = NIL THEN EXIT(DoDupIcon);
+IF devHdl^^.volHdl = NIL THEN EXIT(DoDupIcon);
+src := CONCAT('-', devHdl^^.nameHdl^^, rest);
+
+{ the source object }
+PrefixInCat (err, offset, src, sVolHdl, sCatRID);
+IF err > 0 THEN EXIT(DoDupIcon);
+
+{ the destination disk }
+want := paramHdl^^.theResult;
+IF LENGTH(want) = 0 THEN
+   dVolHdl := bootVol
+ELSE
+   BEGIN
+   IF want[1] = '-' THEN want := COPY(want, 2, LENGTH(want)-1);
+   IF LENGTH(want) > 0 THEN
+      IF want[LENGTH(want)] = '-' THEN want := COPY(want, 1, LENGTH(want)-1);
+   devHdl := FindDev(want);
+   dVolHdl := NIL;
+   IF devHdl <> NIL THEN dVolHdl := devHdl^^.volHdl;
+   END;
+IF dVolHdl = NIL THEN
+   BEGIN
+   err := 9721;
+   EXIT(DoDupIcon);
+   END;
+
+{ copy it, telling the user as a drag does }
+GetObjName (sVolHdl, sCatRID, srcName);
+GetObjName (dVolHdl, diskCatRID, dstName);
+ParamAlert (CONCAT('"',srcName,'"'), dstName, '');
+WaitAlert (flrAlert, 101);   { 'duplicating...' }
+XferObject (err, sCatRID, diskCatRID.uniqueID, sVolHdl, dVolHdl, TRUE, FALSE,
+            FALSE, FALSE, 0, dCatRID, diskGone);
+EndWaitAlert;
+IF err > 0 THEN
+   BEGIN
+   TellUserWhy (sVolHdl, dVolHdl, sCatRID, sCatRID, err, opCopy);
+   EXIT(DoDupIcon);
+   END;
+err := 0;
+dVolHdl^^.flush := TRUE;
+UpdateAll;
+
+{ display the new icon if the disk's window is open, as PasteRef does }
+dObj := ObjFromVol(dVolHdl);
+IF dObj <> nilObject THEN IF dObj^^.isOpen THEN
+   BEGIN
+   GetCatRec (err, dVolHdl, dCatRID, catRec);
+   IF err <= 0 THEN
+      BEGIN
+      ChoosePos(dObj, catRec.closedPt);
+      UpdCatRec(err, dVolHdl, dCatRID, catRec);
+      ExtObjName(catRec, objName);
+      WITH catRec DO
+         newObj := MakeObject(dObj, objName, objKind, toolId, closedPt, openRect,
+                              hilited, view, dVolHdl, dCatRID, created, modified, objSize,
+                              split<>nullInt2, props[iconPassWd]);
+      IF dObj^^.viewMode = spatialView THEN
+         DrawObject(newObj)
+      ELSE BEGIN
+         SortContents(dObj, dObj^^.viewMode);
+         DrawContents(dObj);
+         END;
+      END;
+   err := 0;   { the copy itself succeeded }
+   END;
+
+GetObjPrefix (dVolHdl, dCatRID, newPrefix, TRUE);
+END;
+
+
