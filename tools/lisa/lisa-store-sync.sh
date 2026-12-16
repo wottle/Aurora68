@@ -9,7 +9,8 @@
 # updates one from a bundle it has fetched, with no diskette at all. The owner's working copy holds the whole
 # changed APDM/DESK (Apple's, which may not be passed on) and new files of the owner's own, which DESK includes
 # (APDM-LN*.TEXT.unix.txt). This copies the new files to tools/lisa/apdm and writes the changes to DESK as edit
-# rules (tools/lisa/lisarules.py), which hold only the new lines, in tools/lisa/edits/lisastore.edits.
+# rules (tools/lisa/lisarules.py), which hold only the new lines, in tools/lisa/edits/lisastore.edits, and
+# their ed script in tools/lisa/patches/lisastore.
 #
 #   tools/lisa/lisa-store-sync.sh --from DIR --src DIR
 #
@@ -48,4 +49,6 @@ rm -f "$top"/tools/lisa/apdm/APDM-*.TEXT.unix.txt
 for f in $new; do
     cp "$from/$f" "$top/tools/lisa/apdm/$f"
 done
+# the ed scripts beside the rules (tools/lisa/patches), which the build checks are in step with them
+python3 -I "$top/tools/lisa/lisapatch.py" export > /dev/null
 echo "lisa-store-sync: $(grep -c -E '^(at|after|before) ' "$top/tools/lisa/edits/lisastore.edits") rules in tools/lisa/edits/lisastore.edits; tools/lisa/apdm:" $new

@@ -21,7 +21,8 @@ PROCEDURE DoUpdTool (VAR err: INTEGER; paramHdl: hFilerExt);
     err        out: 0: the update will be made when the tool has finished;
                     9723: not a bundle, or without the tool numbered theDf;
                     9725: that tool is not on the startup disk;
-                    9726: another update is still waiting for its tool; else the OS error. }
+                    9726: an update of another tool is still waiting; else the OS error.
+    The same tool asking again replaces its waiting update. }
 TYPE PInt  = ^INTEGER;
      PLong = ^LONGINT;
 VAR  blk:     PACKED ARRAY [0..511] OF CHAR;
@@ -36,7 +37,7 @@ VAR  blk:     PACKED ARRAY [0..511] OF CHAR;
      found:   BOOLEAN;
 BEGIN
 {$IFC flrDebug } IF trcCalls THEN ALogCall; {$ENDC};
-IF updPend THEN
+IF updPend AND (paramHdl^^.theDf <> updTool) THEN
    BEGIN
    err := 9726;                                   { one at a time }
    EXIT (DoUpdTool);
@@ -83,6 +84,8 @@ IF NOT ObjInCat (bootVol, '', toolSet, paramHdl^^.theDf, pCatRec) THEN
    EXIT (DoUpdTool);
    END;
 updTool := paramHdl^^.theDf;
+IF paramHdl^^.theOffset = 1 THEN updHdl := paramHdl   { the tool keeps this record for the percent }
+ELSE updHdl := NIL;
 updPath := paramHdl^^.thePrefix;
 updPend := TRUE;
 err := 0;
@@ -91,8 +94,9 @@ END;
 
 {$S flrCopy }
 PROCEDURE TryUpdTool{* *};
-{ Called by the Desk's main loop after every event.  Makes a waiting update once
-  the tool has no process.  Never waits itself. }
+{ Called by the Desk's main loop after every event and when idle.  Makes a waiting
+  update once the tool has no process, ending the tool first if it is only idle in
+  memory (no documents open).  Never waits itself. }
 CONST maxF = 9;
 TYPE PInt  = ^INTEGER;
      PLong = ^LONGINT;
@@ -139,6 +143,10 @@ VAR  buf:     LnBuf;
      aside:   INTEGER;                     { old files renamed aside so far }
      pp:      Pathname;                    { OS calls take the path as a VAR parameter }
      nm:      E_Name;
+     prog:    hFilerExt;                   { the asking tool's record for the percent, or NIL }
+     bDone:   LONGINT;
+     bTotal:  LONGINT;
+     pct:     LONGINT;
 
   PROCEDURE Pth (name: E_Name; VAR p: Pathname);  { Lisa Pascal functions cannot return strings }
   BEGIN
@@ -157,6 +165,18 @@ VAR  buf:     LnBuf;
   BEGIN
   Read_Data (osErr, bRef, ORD(@buf), count, actual, sequential, 0);
   IF (osErr <= 0) AND (actual <> count) THEN osErr := 9723;
+  bDone := bDone + count;                     { LisaNet: a rough percent for the asking tool }
+  IF (bTotal > 0) AND (prog <> NIL) THEN
+     BEGIN
+     pct := bDone * 100 DIV (bTotal + 1024);
+     IF pct > 99 THEN pct := 99;
+     IF pct < 1 THEN pct := 1;
+     IF pct <> prog^^.theOffset THEN
+        BEGIN
+        prog^^.theOffset := pct;
+        LetOthersRun;                         { let the tool show it }
+        END;
+     END;
   END;
 
   PROCEDURE Fail (code: INTEGER);
@@ -193,6 +213,7 @@ VAR  buf:     LnBuf;
         END;
      Close_Object (e, bRef);
      END;
+  IF prog <> NIL THEN prog^^.theOffset := 100;  { finished: the tool may look at the bundle and drop the record }
   EXIT (TryUpdTool);
   END;
 
@@ -203,10 +224,22 @@ IF NOT updPend THEN EXIT (TryUpdTool);
 fieldVar.fieldType := tID;
 fieldVar.id := updTool;
 GetEntry (tool, NIL, NIL, fieldVar, toolHdl);
-IF toolHdl <> NIL THEN EXIT (TryUpdTool);
+IF toolHdl <> NIL THEN
+   BEGIN
+   { A tool whose last window was put away stays in memory, running, until the Desk needs the room.
+     Ask it to finish, as the Desk does then; its son-terminated event brings us back here.
+     A tool with documents open is left alone until the user puts them away. }
+   IF (toolHdl^^.docsOpen = 0) AND (toolHdl^^.toolState = sRunning) THEN
+      CloseTool (toolHdl^^.volHdl, toolHdl^^.toolCatRID);
+   EXIT (TryUpdTool);
+   END;
 
 {$IFC flrDebug } IF trcCalls THEN ALogCall; {$ENDC};
 updPend := FALSE;                             { one try only }
+prog := updHdl;                               { written only while the bundle is read, before it goes }
+updHdl := NIL;
+bDone := 0;
+bTotal := 0;
 made := 0;
 aside := 0;
 fRef := -1;
@@ -227,6 +260,8 @@ pi := POINTER(ORD(@buf) + 10);
 nObjs := pi^;
 pi := POINTER(ORD(@buf) + 12);
 nAll := pi^;
+pl := POINTER(ORD(@buf) + 20);
+bTotal := pl^;
 IF (nObjs < 1) OR (nObjs > 64) OR (nAll < 1) THEN Fail (9723);
 toolObj := 0;                                 { the objects: which is the tool }
 n := 0;
@@ -359,4 +394,5 @@ IF ObjInCat (bootVol, '', toolSet, updTool, pCatRec) THEN
    bootVol^^.flush := TRUE;
    FlushCat (bootVol);
    END;
+IF prog <> NIL THEN prog^^.theOffset := 100;   { finished: never touched again }
 END;
