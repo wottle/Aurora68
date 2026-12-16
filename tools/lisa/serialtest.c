@@ -520,6 +520,30 @@ int main(void)
         check("19200, a look a millisecond: paced and never past the FIFO", paced, 1);
         check("19200, a look a millisecond: the rate kept (within 3%)", t19200 >= 399ull * 521 &&
               t19200 <= 399ull * 521 * 103 / 100, 1);
+        /* a stall: the Lisa does not read for 50 ms with the line busy, then reads: no more than the FIFO's 3 at the
+           first look, and the paced rate after */
+        {
+            uint32_t us = lisaSerialByteUs(m), first;
+            int fifo, ok;
+
+            for (unsigned i = 0; i < 400; i++) {
+                outbox[i] = (uint8_t)(i * 3 + 5);
+            }
+            outbox_len = 400;
+            got_len = 0;
+            m->service_more = 1;
+            fifo = hostLoop(m, 50000, 1000, 0);
+            check("stall: the FIFO holds 3", fifo, 3);
+            fifo = hostLoop(m, 1000, 1000, 1);
+            first = got_len;
+            check("stall: at most 3 bytes at the first look", first >= 3 && first <= 4, 1);
+            check("stall: the burst is the FIFO's, not more", fifo <= 3, 1);
+            hostLoop(m, 400ull * us, 1000, 1);
+            /* from the burst on, no faster than the line: the bytes after the first look, less the FIFO's 3 */
+            ok = got_len > first + 10 && got_at[got_len - 1] - got_at[first] + 1000 >= (uint64_t)(got_len - 1 - first - 3) * us;
+            check("stall: after it the paced rate", ok, 1);
+            check("stall: the rest arrives", got_len >= 300, 1);
+        }
         programB(m, 10, 0x4c, 0xd0, 1);     /* two stop bits: eleven bits */
         check("TC 10, two stop bits: 1146 us", (long)lisaSerialByteUs(m), 1146);
         programB(m, 10, 0x47, 0xd0, 1);     /* parity on, 1 stop: eleven bits */

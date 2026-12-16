@@ -4868,10 +4868,13 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
   and LisaFuji 9600 (TC 10, 1,042 µs). A port not set up that way yet (no generator, a clock from elsewhere,
   synchronous mode) or a rate outside 300 to 57,600 baud is paced at 9600 baud, 1,042 µs, as it always was.
   The k-th byte of a run comes no sooner than k character times after the first, as many as are due at each
-  look (the Pi looks each millisecond: at 19200 baud two a look), never into a full FIFO, and what a stall has
-  made due is no more than the FIFO's three characters. The rate is logged (`[LISA] FujiNet: Serial B paced at
-  N baud ...`) when it changes, at most once a second. The bytes the Lisa sends are still taken at once, as before. lisarun's `--fujinet` steps the Lisa's time by one
-  character at the computed time. The card is given a turn at once while it is taking what waits
+  look (the Pi looks each millisecond: at 19200 baud two a look), never into a full FIFO. The one exception: what
+  a stall (a full FIFO, a host that did not look) has made due is capped at the FIFO's three characters, so up to 3
+  may arrive in one look. The rate is logged when it changes, at most once a second, as `lisa: FujiNet: Serial B
+  paced at N baud, as the Lisa set it (M us a character)` (or `... N baud: the Lisa has set no rate for it`);
+  lisarun prints it with `--log`, and the Pi, which sets no log hook for the board, does not show it. The bytes the
+  Lisa sends are still taken at once, as before. lisarun's `--fujinet` steps the Lisa's time by one character at
+  the computed time. The card is given a turn at once while it is taking what waits
   for it or says it has more to do; otherwise every 10 ms. Bytes for a Lisa whose receiver is off are lost, as
   on a wire.
 - **`M:` diskettes in memory only.** An image of at most 1 MB is collected in a buffer of the kernel's
@@ -4894,8 +4897,8 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
 
 - `serialtest` (new, 133 checks since 17 December 2026: the rate the Lisa programs, 9600 and 19200 with Lisa OS's
   time constants, each about its character time and 19200 twice as fast, unprogrammed and absurd values at 9600,
-  stop bits, parity, PCLK, a look each millisecond, the log; before, 107): bytes both ways through a stand-in card, the 9600 baud pace and the FIFO, a
-  card that takes a byte a turn, a Lisa that does not read, `M:` mounts and every refusal, a hostile card
+  stop bits, parity, PCLK, a look each millisecond, a stall, the log; before, 107): bytes both ways through a
+  stand-in card, the 9600 baud pace and the FIFO, a card that takes a byte a turn, a Lisa that does not read, `M:` mounts and every refusal, a hostile card
   (counts past what it was given, image headers whose sizes wrap), a tool taking the card, the switch off, and
   since the final review a receiver switched off with an answer on the way and a card that never takes, both
   without hurried turns. `cardtest`, `sonytest`, `desktest`, `datetest`, `profiletest`, `scripttest`,

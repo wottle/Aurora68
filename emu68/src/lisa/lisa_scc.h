@@ -49,7 +49,8 @@ int lisaSccReceiving(const struct LisaScc *scc, int channel);
    its time constant (WR12, WR13), the clock mode (WR4 x1, x16, x32, x64), the bits of a character (WR3 bits,
    WR4 parity and stop bits). The rate is clock / (2 * (TC + 2) * mode). *baud is that rate, rounded; 0 and
    *baud 0 if the channel is not set up that way (no generator, a clock from elsewhere, synchronous mode) or the
-   rate is outside LISA_SCC_BAUD_MIN..LISA_SCC_BAUD_MAX. */
+   rate is outside LISA_SCC_BAUD_MIN..LISA_SCC_BAUD_MAX. The oscillator constant is channel B's: Lisa OS clocks
+   channel A from a 4 MHz one, so this is for LISA_SCC_B. */
 #define LISA_SCC_RTXC_HZ 3686400u       /* channel B's oscillator (Lisa OS: time constant = 115200 / baud - 2, x16) */
 #define LISA_SCC_PCLK_HZ 5093760u       /* the CPU clock */
 #define LISA_SCC_BAUD_MIN 300u

@@ -1233,8 +1233,8 @@ void lisaCardStop(struct LisaMachine *m)
 /* ---------------- Serial B's FujiNet (lisa_board.h, lisaSerialTick; lisacard.h, struct lisacard_serial) ---------------- */
 
 #define SB(field) offsetof(struct lisacard_serial, field)
-#define SB_RETRY_US 1000000u
-#define SB_RATE_LOG_US 1000000u     /* the rate in force is told at most this often */        /* a card that would not start is tried again after this long */
+#define SB_RETRY_US 1000000u        /* a card that would not start is tried again after this long */
+#define SB_RATE_LOG_US 1000000u     /* the rate in force is told at most this often */
 
 /* the serial part of the host's block */
 static uint8_t *serialBlock(struct LisaMachine *m)
@@ -1461,7 +1461,7 @@ static void serialAfter(struct LisaMachine *m)
         blockWord(s + SB(media_ack), seq);
     }
     /* a turn at once only while the card is taking what waits for it: a card that took nothing (one without the
-       FujiNet) gets the usual turns, and the ring to the Lisa, which empties at 9600 baud, never asks for one */
+       FujiNet) gets the usual turns, and the ring to the Lisa, which empties at the Lisa's baud rate, never asks for one */
     if (m->serialb_card_count != 0 && taken != 0) {
         m->service_more = 1;
     }

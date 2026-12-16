@@ -436,8 +436,9 @@ void lisaCardStop(struct LisaMachine *m);
  * (lisacard.h), Serial B's bytes are lost. lisaSerialTick, as often as lisaCardIdle or more, with the host's
  * clock in microseconds: the ring's bytes into channel B's receiver at the rate the Lisa has set (lisa_scc.h,
  * lisaSccCharUs; 9600 baud, 1042 us a character, if it has set none or one outside 300..57600), the k-th byte of a
- * run no sooner than k characters' times after the first, at most one each call, never into a full FIFO; while the receiver
- * is off (WR3 bit 0) the ring is emptied and its bytes counted lost, as on a wire (16 December 2026). */
+ * run no sooner than k characters' times after the first, as many as are due at each call, never into a full FIFO.
+ * The one exception: after a stall (a full FIFO, a host that did not look) up to 3 characters, the FIFO's depth, may
+ * arrive in one look. While the receiver is off (WR3 bit 0) the ring is emptied and its bytes counted lost, as on a wire (16 December 2026). */
 #define LISA_SERIALB_BYTE_US 1042u      /* ten bits at 9600 baud: the pace when the Lisa has set none */
 #define LISA_MEDIA_MIN (1024u * 1024u)  /* what media_max should be: the card's largest image (FUJI_MEDIA_MAX) */
 void lisaSerialTick(struct LisaMachine *m, uint64_t micros);
