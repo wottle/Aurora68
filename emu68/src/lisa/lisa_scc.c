@@ -151,6 +151,11 @@ int lisaSccReceiving(const struct LisaScc *scc, int channel)
     return (scc->ch[channel & 1].wr[3] & 0x01) != 0;
 }
 
+int lisaSccDtr(const struct LisaScc *scc, int channel)
+{
+    return (scc->ch[channel & 1].wr[5] & 0x80) != 0;
+}
+
 uint32_t lisaSccCharUs(const struct LisaScc *scc, int channel, uint32_t *baud)
 {
     const struct LisaSccChannel *c = &scc->ch[channel & 1];

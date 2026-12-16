@@ -43,6 +43,8 @@ void lisaSccWrite(struct LisaScc *scc, int channel, int data, uint8_t value);
 int lisaSccReceive(struct LisaScc *scc, int channel, uint8_t byte);
 /* 1 if a channel's receiver is on (WR3 bit 0) */
 int lisaSccReceiving(const struct LisaScc *scc, int channel);
+/* 16 December 2026: 1 if a channel's DTR is on (WR5 bit 7) */
+int lisaSccDtr(const struct LisaScc *scc, int channel);
 /* 17 December 2026: the time one character takes to arrive on a channel's receiver, in microseconds (rounded up),
    from how the program has set it: the baud rate generator (WR14 bit 0) running from RTxC's oscillator
    (LISA_SCC_RTXC_HZ) or PCLK (WR14 bit 1; LISA_SCC_PCLK_HZ) and clocking the receiver and the transmitter (WR11),

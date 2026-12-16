@@ -404,7 +404,9 @@ Options (cmdline.txt, one line, words separated by spaces)
                             limits
   lisa.serialb=off          Serial B as before, for SLIP or a cable; lisa.serialb=fujinet is the
                             FujiNet in software (see "A FujiNet on Serial B"), the default when
-                            lisa-net.a68 is on the card and lisa.native is not off
+                            lisa-net.a68 is on the card and lisa.native is not off;
+                            lisa.serialb=fast is that FujiNet as fast as the Lisa takes its
+                            bytes (off by default; wire is the same as fujinet)
   bt=off wifi=off           Bluetooth and WiFi are not used by the Lisa mode unless the remote
                             control is on (next)
   remote=on remote.token=WORD   the remote control (see "From another computer"): WORD is a
@@ -465,6 +467,12 @@ stand the Lisa still for a moment the first time; a program's first request may 
 seconds while the Pi joins the network. It costs nothing while no program talks on Serial B.
   - Bytes reach the Lisa at the rate the program sets for Serial B (Lisa Store 19200 baud, LisaFuji
     9600), or 9600 until it sets one, so downloads go as fast as the program asks.
+  - lisa.serialb=fast in cmdline.txt (new on 16 December 2026, off by default): the bytes reach
+    the Lisa as fast as it takes them instead, about 4,900 a second at the Lisa's own speed (some
+    2.5 times Lisa Store's 19200 baud and 5 times LisaFuji's 9600), more with a faster lisa.speed=.
+    Nothing is lost or reordered. It is for emulation only: a FujiNet on a real serial cable
+    cannot go faster than the baud rate, so a program that works this way may still be slow on a
+    real Lisa. Tried on a PC only so far.
   - SLIP on Serial B (Aurora68 Network's serial command) wants lisa.serialb=off in cmdline.txt.
   - A diskette mounted this way is in memory only: nothing is written to the card, and what the
     Lisa writes to it is lost when it is ejected or the Pi restarts.

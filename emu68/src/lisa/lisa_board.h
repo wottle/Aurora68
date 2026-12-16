@@ -149,6 +149,10 @@ struct LisaMachine {
     uint64_t serialb_rate_at;                           /* when the rate in force was last told, and what it was */
     uint32_t serialb_baud;
     uint8_t serialb_quiet;                              /* the ring to the Lisa was empty at the last look */
+    /* 16 December 2026, lisa.serialb=fast (below, lisaSerialTick): the host's, 1 for bytes to the Lisa as fast as it
+       takes them; the board's: the machine cycle before which the next may not go in */
+    uint8_t serialb_fast;
+    uint64_t serialb_fast_due;
     uint8_t serialb_to_card[LISA_SERIALB_TO_CARD];
     uint8_t serialb_to_lisa[LISA_SERIALB_TO_LISA];
     /* level 7: the host's time zone now, in minutes east of UTC, or LISA_ZONE_UNKNOWN; 0 for a host with none */
@@ -440,6 +444,13 @@ void lisaCardStop(struct LisaMachine *m);
  * The one exception: after a stall (a full FIFO, a host that did not look) up to 3 characters, the FIFO's depth, may
  * arrive in one look. While the receiver is off (WR3 bit 0) the ring is emptied and its bytes counted lost, as on a wire (16 December 2026). */
 #define LISA_SERIALB_BYTE_US 1042u      /* ten bits at 9600 baud: the pace when the Lisa has set none */
+/* 16 December 2026: with serialb_fast 1 (lisa.serialb=fast, for emulation only: no FujiNet on a wire keeps up) the
+ * Lisa's rate is not kept. lisaRun itself puts the ring's bytes into channel B's receiver, one at a time, each at
+ * least LISA_SERIALB_FAST_CPU of the CPU's cycles after the last (in machine time, that over the speed: faster
+ * at a faster 68000), never into a full FIFO, never while the receiver is off, and never while the Lisa holds DTR
+ * off (WR5 bit 7: Lisa OS's receive handshake, its buffer nearly full); a byte that cannot go in waits.
+ * lisaSerialTick then does the rest of its work (the receiver off empties the ring) but paces nothing. */
+#define LISA_SERIALB_FAST_CPU 1000u
 #define LISA_MEDIA_MIN (1024u * 1024u)  /* what media_max should be: the card's largest image (FUJI_MEDIA_MAX) */
 void lisaSerialTick(struct LisaMachine *m, uint64_t micros);
 /* 17 December 2026: a character's time on Serial B in microseconds, from channel B as the Lisa has set it (below) */

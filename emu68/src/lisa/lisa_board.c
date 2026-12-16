@@ -97,6 +97,9 @@ static void syncNow(struct LisaMachine *m)
     updateIrq(m);
 }
 
+static void serialFast(struct LisaMachine *m);                  /* Serial B's FujiNet, lisa.serialb=fast */
+static uint64_t serialFastNext(const struct LisaMachine *m);
+
 static uint64_t nextEvent(struct LisaMachine *m)
 {
     uint64_t t = m->cycles, next = 4096, e;
@@ -125,6 +128,10 @@ static uint64_t nextEvent(struct LisaMachine *m)
     }
     if (m->video.next_vint > t && m->video.next_vint - t < next) {
         next = m->video.next_vint - t;
+    }
+    e = serialFastNext(m);
+    if (e < next) {
+        next = e;
     }
     if (m->fdc.have_rom && next > 256) {
         next = 256;                     /* keep the 6504 close to the 68000 for the shared RAM */
@@ -1513,6 +1520,10 @@ void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
         m->serialb_lisa_head = m->serialb_lisa_count = 0;
         return;
     }
+    if (m->serialb_fast) {
+        m->serialb_quiet = 1;       /* lisaRun puts the bytes in (serialFast); a line paced again starts afresh */
+        return;
+    }
     serialRate(m);
     if (m->serialb_lisa_count == 0) {
         m->serialb_quiet = 1;
@@ -1537,6 +1548,46 @@ void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
         m->serialb_out++;
         m->serialb_due += byte_us;
     }
+}
+
+/* 16 December 2026, lisa.serialb=fast: the machine cycles between two bytes, LISA_SERIALB_FAST_CPU of the CPU's at
+   its speed */
+static uint64_t serialFastGap(const struct LisaMachine *m)
+{
+    uint64_t gap = (uint64_t)LISA_SERIALB_FAST_CPU * 16 / m->speed16;
+
+    return gap != 0 ? gap : 1;
+}
+
+/* a byte could go in now, or once the CPU has run a while: one waits, the receiver is on and DTR is on */
+static int serialFastWaiting(const struct LisaMachine *m)
+{
+    return m->serialb_fast && m->serialb_fujinet && m->serialb_lisa_count != 0 &&
+           lisaSccReceiving(&m->scc, LISA_SCC_B) && lisaSccDtr(&m->scc, LISA_SCC_B);
+}
+
+/* lisaRun, at each step: the next byte into channel B's receiver if its time has come and the FIFO has room;
+   otherwise it waits (a receiver off is lisaSerialTick's, which empties the ring) */
+static void serialFast(struct LisaMachine *m)
+{
+    if (!serialFastWaiting(m) || m->cycles < m->serialb_fast_due ||
+            !lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
+        return;
+    }
+    m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
+    m->serialb_lisa_count--;
+    m->serialb_out++;
+    m->serialb_fast_due = m->cycles + serialFastGap(m);
+}
+
+/* nextEvent's: the machine cycles to the next look serialFast needs (its time, or a gap on while the FIFO is
+   full), or UINT64_MAX when nothing waits */
+static uint64_t serialFastNext(const struct LisaMachine *m)
+{
+    if (!serialFastWaiting(m)) {
+        return UINT64_MAX;
+    }
+    return m->serialb_fast_due > m->cycles ? m->serialb_fast_due - m->cycles : serialFastGap(m);
 }
 
 /* the native call (lisa_board.h): the block at A0 to the host and back; the block's status */
@@ -2340,6 +2391,7 @@ uint64_t lisaRun(struct LisaMachine *m, uint64_t cycles)
         int used;
 
         syncTo(m, m->cycles);
+        serialFast(m);
         updateIrq(m);
         slice = nextEvent(m);
         if (slice > end - m->cycles) {

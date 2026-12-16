@@ -1905,7 +1905,10 @@ static void ntpTake(void)
  * board moves Serial B's bytes to and from it through the host's own card (lisa_board.h, lisaSerialTick) and puts
  * a diskette it mounts (M:) into the drive from media_mem, in memory only. lisa.serialb=fujinet (the default when
  * lisa-net.a68 is on the card and lisa.native is not off) or off (for SLIP on Serial B, docs/28-lisa.md section
- * 56). The card starts with the Lisa's first byte on Serial B; while no program talks there it costs nothing. */
+ * 56). The card starts with the Lisa's first byte on Serial B; while no program talks there it costs nothing.
+ * 16 December 2026, the owner: "I think it will make the experience on my emulation machines better". lisa.serialb=fast
+ * is the FujiNet with its bytes to the Lisa as fast as the Lisa takes them, not at the baud rate it set (lisa_board.h,
+ * LISA_SERIALB_FAST_CPU; emulation only: a FujiNet on a wire would not keep up); lisa.serialb=wire is fujinet. */
 static uint8_t *media_buffer;               /* the M: diskette's memory, LISA_MEDIA_MIN bytes */
 
 /* Core 0: Unix seconds UTC from the network time, 0 until there is one (the card then keeps its own) */
@@ -1936,19 +1939,22 @@ static uint64_t serialbMicros(uint64_t frequency)
 static void serialbStart(struct LisaMachine *m)
 {
     const char *option = psmac_option("lisa.serialb");
+    int fast = 0;
 
-    if (option != 0 && !textEqual(option, "fujinet") && !textEqual(option, "off")) {
-        kprintf("[LISA] lisa.serialb=%s is not fujinet or off: as if not given\n", option);
+    if (option != 0 && !textEqual(option, "fujinet") && !textEqual(option, "wire") && !textEqual(option, "fast") &&
+            !textEqual(option, "off")) {
+        kprintf("[LISA] lisa.serialb=%s is not fujinet, wire, fast or off: as if not given\n", option);
         option = 0;
     }
+    fast = option != 0 && textEqual(option, "fast");
     if (option != 0 && textEqual(option, "off")) {
         kprintf("[LISA] Serial B: off\n");
         return;
     }
     if (net_program == 0 || !m->host_native || !(m->host_card & LISA_CARD_PROGRAM)) {
         if (option != 0) {
-            kprintf("[LISA] lisa.serialb=fujinet needs lisa-net.a68 on the card and native calls (lisa.native not "
-                    "off)\n");
+            kprintf("[LISA] lisa.serialb=%s needs lisa-net.a68 on the card and native calls (lisa.native not "
+                    "off)\n", option);
         }
         kprintf("[LISA] Serial B: off\n");
         return;
@@ -1965,7 +1971,9 @@ static void serialbStart(struct LisaMachine *m)
     m->media_max = LISA_MEDIA_MIN;
     m->unix_time = serialbTime;
     m->serialb_fujinet = 1;
-    kprintf("[LISA] Serial B: FujiNet (lisa-net.a68)\n");
+    m->serialb_fast = (uint8_t)fast;
+    kprintf("[LISA] Serial B: FujiNet (lisa-net.a68)%s\n",
+            fast ? ", fast (lisa.serialb=fast: as fast as the Lisa takes its bytes)" : "");
 }
 
 static void nativeStart(struct LisaMachine *m, uintptr_t ram_physical, uint32_t ram_bytes)
@@ -2311,7 +2319,8 @@ static void run(void)
         }
         lisaRun(machine, SLICE_CYCLES);
         lisaCardIdle(machine, (uint32_t)(psmac_counter() * 1000 / frequency));     /* LisaTCP's card, between calls */
-        lisaSerialTick(machine, serialbMicros(frequency));      /* Serial B's FujiNet: the bytes due at the rate the Lisa set */
+        lisaSerialTick(machine, serialbMicros(frequency));      /* Serial B's FujiNet: the bytes due at the rate the Lisa set
+                                                                   (lisa.serialb=fast: lisaRun put them in) */
         floppyService();
         clockService();
 
