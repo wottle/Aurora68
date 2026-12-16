@@ -33,6 +33,9 @@ offset := 0;
 {$I APDM/LNUPD.TEXT }   { LisaNet: DoUpdTool and TryUpdTool, fcMakeTool with theDf = a tool number }
 
 .
+3095a
+         IF updPend THEN TryUpdTool;   { LisaNet: the Desk is active while the tool closes }
+.
 3091a
          IF updPend THEN TryUpdTool;   { LisaNet }
 .
@@ -41,6 +44,7 @@ offset := 0;
 .
 3072a
 updPend := FALSE;            { LisaNet: no update waiting }
+updHdl := NIL;
 .
 724a
   FORWARD;
@@ -50,4 +54,5 @@ PROCEDURE TryUpdTool;              { LisaNet: in APDM/LNUPD }
     updPend:            BOOLEAN;  { LisaNet: an update (LNUPD) waits for its tool to finish }
     updTool:            LONGINT;  { LisaNet: its tool number }
     updPath:            Pathname; { LisaNet: its bundle file }
+    updHdl:             hFilerExt; { LisaNet: the asking tool's record for an update's percent, or NIL }
 .

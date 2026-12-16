@@ -9,6 +9,7 @@ after 538 1 805d5044e523c7a3
 |     updPend:            BOOLEAN;  { LisaNet: an update (LNUPD) waits for its tool to finish }
 |     updTool:            LONGINT;  { LisaNet: its tool number }
 |     updPath:            Pathname; { LisaNet: its bundle file }
+|     updHdl:             hFilerExt; { LisaNet: the asking tool's record for an update's percent, or NIL }
 
 after 724 1 2d68eae0a598fab8
 |   FORWARD;
@@ -16,12 +17,16 @@ after 724 1 2d68eae0a598fab8
 
 after 3072 1 a8402858d4f1e1d2
 | updPend := FALSE;            { LisaNet: no update waiting }
+| updHdl := NIL;
 
 after 3080 1 586e3fc4f6eb605b
 |       IF updPend THEN TryUpdTool;   { LisaNet: an update whose tool may have finished }
 
 after 3091 1 bee93765f4480d0f
 |          IF updPend THEN TryUpdTool;   { LisaNet }
+
+after 3095 1 39c2821c12bb0330
+|          IF updPend THEN TryUpdTool;   { LisaNet: the Desk is active while the tool closes }
 
 after 3252 1 e3b0c44298fc1c14
 | {$I APDM/LNDUP.TEXT }   { LisaNet: DoDupIcon, the fcDupIcon handler }

@@ -27,6 +27,9 @@ TYPE  PInt  = ^INTEGER;
       PBuf  = ^LnBuf;
 
 VAR buf:      LnBuf;
+    bDone:    LONGINT;                   { bundle bytes read, for the percent in theOffset }
+    bTotal:   LONGINT;
+    pct:      LONGINT;
     bufAt:    LONGINT;
     bRef:     INTEGER;
     bPath:    Pathname;
@@ -111,6 +114,18 @@ VAR buf:      LnBuf;
   BEGIN
   Read_Data (osErr, bRef, ORD(@buf), count, actual, sequential, 0);
   IF (osErr <= 0) AND (actual <> count) THEN osErr := 9723;
+  bDone := bDone + count;                     { LisaNet: a rough percent for the asking tool }
+  IF bTotal > 0 THEN
+     BEGIN
+     pct := bDone * 100 DIV (bTotal + 1024);
+     IF pct > 99 THEN pct := 99;
+     IF pct < 1 THEN pct := 1;
+     IF pct <> paramHdl^^.theOffset THEN
+        BEGIN
+        paramHdl^^.theOffset := pct;
+        LetOthersRun;                         { let the asking tool show it }
+        END;
+     END;
   END;
 
   PROCEDURE Fail (code: INTEGER);
@@ -181,6 +196,8 @@ IF osErr > 0 THEN
    err := osErr;
    EXIT(DoMakeTool);
    END;
+bDone := 0;
+bTotal := 0;
 ReadBlk (512);
 IF osErr > 0 THEN Fail (osErr);
 IF (buf[0] <> 'L') OR (buf[1] <> 'S') OR (buf[2] <> 'B') OR (buf[3] <> 'U')
@@ -190,6 +207,7 @@ nObjs := Get16(10);
 nFils := Get16(12);
 docsOnly := ODD(Get16(14));
 hdTool := Get32(16);
+bTotal := Get32(20);                     { the files' data bytes: most of what is read }
 IF (nObjs < 1) OR (nFils < 0) OR (hdTool <= 0) THEN Fail (9723);
 IF nObjs > maxObj THEN Fail (9724);
 pf := POINTER(ORD(@buf) + 24);
