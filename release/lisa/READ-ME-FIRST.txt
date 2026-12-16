@@ -472,7 +472,10 @@ seconds while the Pi joins the network. It costs nothing while no program talks 
     2.5 times Lisa Store's 19200 baud and 5 times LisaFuji's 9600), more with a faster lisa.speed=.
     Nothing is lost or reordered. It is for emulation only: a FujiNet on a real serial cable
     cannot go faster than the baud rate, so a program that works this way may still be slow on a
-    real Lisa. Tried on a PC only so far.
+    real Lisa. Tried on a PC only so far. Fast mode waits while the Lisa holds DTR off (Lisa OS
+    keeps it on, but for a moment when its buffer is nearly full); a program that drives the
+    serial chip itself and never raises DTR receives nothing in fast mode: use lisa.serialb=wire
+    for it.
   - SLIP on Serial B (Aurora68 Network's serial command) wants lisa.serialb=off in cmdline.txt.
   - A diskette mounted this way is in memory only: nothing is written to the card, and what the
     Lisa writes to it is lost when it is ejected or the Pi restarts.

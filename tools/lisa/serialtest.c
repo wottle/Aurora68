@@ -231,12 +231,15 @@ static int hostLoop(struct LisaMachine *m, uint64_t us, uint64_t step, int readi
 
 /* channel B as Lisa OS programs it (OS/source-rs232, device control 5): x16, one stop bit, no parity, both clocks
    from the baud rate generator, which runs from RTxC's 3.6864 MHz oscillator; the time constant is 115200 / baud - 2 */
-static int rate_lines;
+static int rate_lines, dtr_lines;
 static void countLog(struct LisaMachine *m, const char *fmt, unsigned a, unsigned b)
 {
     (void)m;
     (void)a;
     (void)b;
+    if (strstr(fmt, "DTR")) {
+        dtr_lines++;
+    }
     if (strstr(fmt, "Serial B paced")) {
         rate_lines++;
     }
@@ -795,6 +798,15 @@ int main(void)
         fastLoop(m, LISA_CPU_HZ / 10, step, 1);
         check("fast, DTR off: nothing put in", (long)in_len, 0);
         check("fast, DTR off: the answer waits", (long)m->serialb_lisa_count, 500);
+        m->log = countLog;
+        dtr_lines = 0;
+        fastLoop(m, LISA_CPU_HZ / 2, step, 1);
+        check("fast, DTR off half a second: not told yet", dtr_lines, 0);
+        fastLoop(m, LISA_CPU_HZ, step, 1);
+        check("fast, DTR off over a second: told once", dtr_lines, 1);
+        fastLoop(m, 2ull * LISA_CPU_HZ, step, 1);
+        check("fast, DTR off longer: not told again", dtr_lines, 1);
+        check("fast, DTR off all that time: still nothing put in", (long)in_len, 0);
         sccRegister(m, LISA_SCC_B, 5, 0xe8);
         fastLoop(m, LISA_CPU_HZ / 2, step, 1);
         check("fast, DTR on again: all 500 in order", fastSame(500, 5), 1);
@@ -827,6 +839,11 @@ int main(void)
 
             check("wire after fast: 19200 baud's pace kept", paced, 1);
             check("wire after fast: 400 bytes in about 0.21 s", t >= 399ull * 521 && t < 399ull * 521 + 3000, 1);
+            sccRegister(m, LISA_SCC_B, 5, 0x68);    /* DTR off: the wire's pace does not look at it */
+            t = paceRun(m, 521, 1000, &paced);
+            check("wire ignores DTR: 400 bytes paced in", paced, 1);
+            check("wire ignores DTR: in about 0.21 s", t >= 399ull * 521 && t < 399ull * 521 + 3000, 1);
+            check("wire ignores DTR: nothing told", dtr_lines, 1);
         }
         programB(m, 0, 0x04, 0x08, 0);              /* back as a reset leaves it */
         sccRegister(m, LISA_SCC_B, 5, 0x68);

@@ -1502,6 +1502,23 @@ static void serialRate(struct LisaMachine *m)
     }
 }
 
+/* fast: bytes held a second for DTR (the receiver on, DTR off) are told once a hold, at most once a second */
+static void serialDtrWait(struct LisaMachine *m)
+{
+    if (m->serialb_lisa_count == 0 || lisaSccDtr(&m->scc, LISA_SCC_B)) {
+        m->serialb_dtr_since = 0;
+        m->serialb_dtr_told = 0;
+        return;
+    }
+    if (m->serialb_dtr_since == 0) {
+        m->serialb_dtr_since = m->serialb_now != 0 ? m->serialb_now : 1;
+    } else if (!m->serialb_dtr_told && m->serialb_now - m->serialb_dtr_since >= SB_RATE_LOG_US) {
+        m->serialb_dtr_told = 1;
+        logf_(m, "lisa: FujiNet: lisa.serialb=fast holds %u bytes for the Lisa while it keeps DTR off (WR5 bit 7); "
+              "a program that never raises DTR wants lisa.serialb=wire", m->serialb_lisa_count, 0);
+    }
+}
+
 void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
 {
     uint32_t byte_us;
@@ -1522,6 +1539,7 @@ void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
     }
     if (m->serialb_fast) {
         m->serialb_quiet = 1;       /* lisaRun puts the bytes in (serialFast); a line paced again starts afresh */
+        serialDtrWait(m);
         return;
     }
     serialRate(m);

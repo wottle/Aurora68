@@ -153,6 +153,8 @@ struct LisaMachine {
        takes them; the board's: the machine cycle before which the next may not go in */
     uint8_t serialb_fast;
     uint64_t serialb_fast_due;
+    uint64_t serialb_dtr_since;                         /* fast: since when bytes have waited for DTR, 0 if not */
+    uint8_t serialb_dtr_told;                           /* and that wait has been told */
     uint8_t serialb_to_card[LISA_SERIALB_TO_CARD];
     uint8_t serialb_to_lisa[LISA_SERIALB_TO_LISA];
     /* level 7: the host's time zone now, in minutes east of UTC, or LISA_ZONE_UNKNOWN; 0 for a host with none */
@@ -449,7 +451,9 @@ void lisaCardStop(struct LisaMachine *m);
  * least LISA_SERIALB_FAST_CPU of the CPU's cycles after the last (in machine time, that over the speed: faster
  * at a faster 68000), never into a full FIFO, never while the receiver is off, and never while the Lisa holds DTR
  * off (WR5 bit 7: Lisa OS's receive handshake, its buffer nearly full); a byte that cannot go in waits.
- * lisaSerialTick then does the rest of its work (the receiver off empties the ring) but paces nothing. */
+ * lisaSerialTick then does the rest of its work (the receiver off empties the ring) but paces nothing, and says
+ * once in the log when bytes have waited a second for DTR with the receiver on: a program that drives the SCC
+ * itself and never raises DTR gets nothing in fast mode (lisa.serialb=wire ignores DTR). */
 #define LISA_SERIALB_FAST_CPU 1000u
 #define LISA_MEDIA_MIN (1024u * 1024u)  /* what media_max should be: the card's largest image (FUJI_MEDIA_MAX) */
 void lisaSerialTick(struct LisaMachine *m, uint64_t micros);

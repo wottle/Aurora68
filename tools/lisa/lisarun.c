@@ -76,8 +76,10 @@
  * then is the FujiNet's, so --serial-b goes without it. Its bytes are paced by the Lisa's time, a character's
  * time (1042 us at 9600 baud) between two looks, since lisarun runs faster than the wall clock.
  * 16 December 2026: --serialb fast, as lisa.serialb=fast on the Pi (lisa_board.h, LISA_SERIALB_FAST_CPU): the bytes
- * go in as fast as the Lisa takes them, put in by lisaRun itself, in steps of a millisecond with the card's turn after
- * each, as on the Pi; --serialb wire is --fujinet. The summary says how long bytes waited for the Lisa and gives a
+ * go in as fast as the Lisa takes them, put in by lisaRun itself, in steps of a millisecond of the Lisa's time with a
+ * look at the card (lisaCardIdle) after each, as the Pi looks after each slice; that look goes by the wall clock, as
+ * lisarun's always has, so the card's every-10-ms turns come by the wall and a request's turn at once; --serialb
+ * wire is --fujinet. The summary says how long bytes waited for the Lisa and gives a
  * hash of those it was given (the same for both paces when the card's answers are).
  */
 #define _GNU_SOURCE                     /* posix_openpt and ptsname (--serial-b pty) */
@@ -1285,7 +1287,8 @@ int main(int argc, char **argv)
         } else if (fujinet) {
             /* 10 ms of the Lisa's time in steps of one character's time at the rate the Lisa has set (9600 baud
                if none), Serial B's FujiNet looked at before each by the Lisa's own clock: the pace its driver
-               sees, however fast lisarun runs. With --serialb fast, steps of a millisecond, as the Pi's. The time
+               sees, however fast lisarun runs. With --serialb fast, steps of a millisecond of the Lisa's time, each
+               with a look at the card (by the wall clock, below). The time
                the ring to the Lisa had bytes in it is counted (in the Lisa's time and lisarun's own), and the bytes
                put into the receiver hashed, to compare the two paces */
             uint32_t step, done;
@@ -1296,8 +1299,8 @@ int main(int argc, char **argv)
                 int busy;
 
                 lisaSerialTick(&m, machineMicros(&m));
-                /* fast (lisa.serialb=fast): lisaRun puts the bytes in itself, so a step is the Pi's millisecond,
-                   with the card's turn after it as on the Pi, not a character */
+                /* fast (lisa.serialb=fast): lisaRun puts the bytes in itself, so a step is a millisecond, not a
+                   character, with a look at the card after it (a turn at once on a request or MORE) */
                 step = fujinet_fast ? LISA_CPU_HZ / 1000u :
                        (uint32_t)((uint64_t)LISA_CPU_HZ * lisaSerialByteUs(&m) / 1000000u);
                 step = LISA_CPU_HZ / 100 - done < step ? LISA_CPU_HZ / 100 - done : step;
@@ -1326,7 +1329,7 @@ int main(int argc, char **argv)
         } else {
             lisaRun(&m, LISA_CPU_HZ / 100);
         }
-        if (m.card_service) {
+        if (m.card_service && !fujinet_fast) {     /* fast: looked at after each millisecond's step, above */
             struct timespec now_ts;
 
             clock_gettime(CLOCK_MONOTONIC, &now_ts);

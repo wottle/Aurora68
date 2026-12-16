@@ -4912,11 +4912,19 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
   20 bytes a millisecond, full 1,421 times; with 1,500, 13 to 14 a millisecond. So 1,000 is as fast as no gap and
   lets the driver out between bytes nearly always: about 4,900 bytes a second at the Lisa's own speed (2.5 times
   19200 baud, 5 times 9600), about 19,500 at `--speed 4`. DTR was never dropped in those runs (Lisa Store and
-  LisaFuji open Serial B with WR5 $E8 and keep it). The card's turns: the Pi turns the card after every 1 ms slice,
-  and at once when the Lisa has sent it something; each FujiBus request is answered in the turn that takes it, so a
+  LisaFuji open Serial B with WR5 $E8 and keep it). The card's turns: the Pi looks at the card after every 1 ms slice
+  (`lisaCardIdle`) and turns it at once when the Lisa has sent it something or it said MORE while taking data,
+  otherwise every 10 ms (`LISA_LTCP_EVERY_MS`); each FujiBus request is answered in the turn that takes it, so a
   request waits at most a millisecond while its answer takes 13 ms (`--speed 4`) to 50 ms to come in: not the
   bottleneck, and left as it is. lisarun: `--serialb fast` (`--serialb wire` is `--fujinet`) runs the Lisa in steps
-  of a millisecond with the card's turn after each, as the Pi does.
+  of a millisecond of its time with a look at the card after each, as the Pi; lisarun's looks go by the wall clock,
+  so its every-10-ms turns are the wall's.
+  **DTR:** fast mode holds the bytes while the Lisa has DTR off. Lisa OS keeps it on except at its type-ahead
+  buffer's high mark, but a program that drives the SCC itself and never raises DTR receives nothing in fast mode:
+  use `lisa.serialb=wire` (which ignores DTR) for it. When bytes have waited a second with the receiver on and DTR
+  off, the board says so once in its log (`lisa: FujiNet: lisa.serialb=fast holds N bytes for the Lisa while it
+  keeps DTR off ...`; lisarun `--log`, not shown on the Pi, which sets no log hook for the board; told again only
+  after DTR has come on).
 - **Lagoon** (section 51), or any tool that loads the card itself, stops the FujiNet while it holds the card:
   Serial B's bytes are lost meanwhile, and the next byte after the tool lets go starts the host's card again.
 
@@ -4943,11 +4951,12 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
   of Lisa Store the one known mismatch; the logs carry no wall times, so no catalog time is compared. The
   first runs found that Lisa Store asks for its catalog before the card has its
   DHCP answer (the 10 s wait above).
-- `lisa.serialb=fast`, 16 December 2026. `serialtest` (167 checks; 29 new): 4,000 bytes at Lisa Store's 19200 baud
+- `lisa.serialb=fast`, 16 December 2026. `serialtest` (174 checks; 36 new): 4,000 bytes at Lisa Store's 19200 baud
   setting all in order, never past the FIFO, in less than half of 19200's time, no two closer than the gap; a Lisa
   that does not read (3 in, the rest waits) then reads at irregular times (pauses of up to 5 ms, 1 to 3 bytes at a
   time); 12,000 bytes through the 8 KB ring read that way, all in order and none lost; the receiver off (nothing put
-  in, the ring emptied by the tick and counted lost); DTR off (nothing put in until it is on, then all of it); a
+  in, the ring emptied by the tick and counted lost); DTR off (nothing put in until it is on, then all of it; told once in the log after a second, not again); wire
+  mode ignores DTR (400 bytes at 19200 paced in with DTR off); a
   68000 at four times the Lisa's speed (a quarter of the gap); and back to the wire's pace (lisaRun alone puts
   nothing in, 400 bytes at 19200 paced as before). The other board tests pass and the Pi kernel builds with no new
   warning. `fujinet-check.sh` with `SERIALB=fast` and `SERIALB=wire` (lisarun's `--serialb`), live feed,
