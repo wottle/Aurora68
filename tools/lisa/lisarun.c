@@ -75,6 +75,12 @@
  * a megabyte for a diskette the FujiNet mounts (M:), in memory only, and the host's time for its clock. Serial B
  * then is the FujiNet's, so --serial-b goes without it. Its bytes are paced by the Lisa's time, a character's
  * time (1042 us at 9600 baud) between two looks, since lisarun runs faster than the wall clock.
+ * 16 December 2026: --serialb fast, as lisa.serialb=fast on the Pi (lisa_board.h, LISA_SERIALB_FAST_CPU): the bytes
+ * go in as fast as the Lisa takes them, put in by lisaRun itself, in steps of a millisecond of the Lisa's time with a
+ * look at the card (lisaCardIdle) after each, as the Pi looks after each slice; that look goes by the wall clock, as
+ * lisarun's always has, so the card's every-10-ms turns come by the wall and a request's turn at once; --serialb
+ * wire is --fujinet. The summary says how long bytes waited for the Lisa and gives a
+ * hash of those it was given (the same for both paces when the card's answers are).
  */
 #define _GNU_SOURCE                     /* posix_openpt and ptsname (--serial-b pty) */
 #include <fcntl.h>
@@ -844,7 +850,9 @@ int main(int argc, char **argv)
     const char *net_base = 0;
     const char *serial_b = 0;
     unsigned serial_baud = 19200;
-    int fujinet = 0;
+    int fujinet = 0, fujinet_fast = 0;
+    uint64_t sb_busy = 0, sb_busy_ns = 0, sb_first = 0, sb_last = 0;    /* --fujinet: the time bytes waited for the Lisa */
+    uint32_t sb_hash = 2166136261u;                     /* --fujinet: FNV-1a of the bytes put into its receiver */
     uint8_t *media = 0;
     int seconds_given = 0, status = 0, native_on = 0, stock = 0;
     unsigned desk_w = 0, desk_h = 0;
@@ -988,6 +996,10 @@ int main(int argc, char **argv)
             serial_baud = (unsigned)atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--fujinet")) {
             fujinet = 1;
+        } else if (!strcmp(argv[i], "--serialb") && i + 1 < argc && (!strcmp(argv[i + 1], "fast") ||
+                   !strcmp(argv[i + 1], "wire"))) {
+            fujinet = 1;
+            fujinet_fast = !strcmp(argv[++i], "fast");
         } else {
             fprintf(stderr, "lisarun: unknown argument %s\n", argv[i]);
             return 2;
@@ -1000,7 +1012,8 @@ int main(int argc, char **argv)
     if (!hi_path || !lo_path || load(hi_path, hi, sizeof(hi)) || load(lo_path, lo, sizeof(lo))) {
         fprintf(stderr, "usage: lisarun --hi HI --lo LO [--io IOROM] [--vsrom VSROM] [--seconds S]\n");
         fprintf(stderr, "       [--native] [--card COMMAND] [--net BASE] [--serial-b pty|DEVICE] [--serial-baud N]\n");
-        fprintf(stderr, "       [--fujinet] (with --card: Serial B is the card's FujiNet)\n");
+        fprintf(stderr, "       [--fujinet] [--serialb fast|wire] (with --card: Serial B is the card's FujiNet; fast: as\n");
+        fprintf(stderr, "       fast as the Lisa takes its bytes, wire (as --fujinet): at the rate the Lisa sets)\n");
         fprintf(stderr, "       [--speed X] [--ram-speed X|max] [--disk-speed X|max] [--drive-400k]\n");
         return 2;
     }
@@ -1250,9 +1263,11 @@ int main(int argc, char **argv)
         m.media_max = LISA_MEDIA_MIN;
         m.unix_time = hostUnixTime;
         m.serialb_fujinet = 1;
+        m.serialb_fast = (uint8_t)fujinet_fast;
         lisaSerialTick(&m, machineMicros(&m));
-        fprintf(stderr, "lisarun: Serial B is the card's FujiNet (M: diskettes of up to %u bytes, in memory)\n",
-                (unsigned)LISA_MEDIA_MIN);
+        fprintf(stderr, "lisarun: Serial B is the card's FujiNet (M: diskettes of up to %u bytes, in memory), %s\n",
+                (unsigned)LISA_MEDIA_MIN, fujinet_fast ? "as fast as the Lisa takes its bytes (--serialb fast)" :
+                "at the rate the Lisa sets");
     }
     if (script && !seconds_given) {
         seconds = 3600;
@@ -1270,18 +1285,51 @@ int main(int argc, char **argv)
             }
             serFlush();
         } else if (fujinet) {
-            /* 10 ms of the Lisa's time in steps of one character's time at 9600 baud, Serial B's FujiNet looked
-               at before each by the Lisa's own clock: the pace its driver sees, however fast lisarun runs */
-            uint32_t step = (uint32_t)((uint64_t)LISA_CPU_HZ * LISA_SERIALB_BYTE_US / 1000000u), done;
+            /* 10 ms of the Lisa's time in steps of one character's time at the rate the Lisa has set (9600 baud
+               if none), Serial B's FujiNet looked at before each by the Lisa's own clock: the pace its driver
+               sees, however fast lisarun runs. With --serialb fast, steps of a millisecond of the Lisa's time, each
+               with a look at the card (by the wall clock, below). The time
+               the ring to the Lisa had bytes in it is counted (in the Lisa's time and lisarun's own), and the bytes
+               put into the receiver hashed, to compare the two paces */
+            uint32_t step, done;
 
             for (done = 0; done < LISA_CPU_HZ / 100; done += step) {
+                struct timespec t0, t1;
+                uint32_t head = m.serialb_lisa_head, out = m.serialb_out;
+                int busy;
+
                 lisaSerialTick(&m, machineMicros(&m));
-                lisaRun(&m, LISA_CPU_HZ / 100 - done < step ? LISA_CPU_HZ / 100 - done : step);
+                /* fast (lisa.serialb=fast): lisaRun puts the bytes in itself, so a step is a millisecond, not a
+                   character, with a look at the card after it (a turn at once on a request or MORE) */
+                step = fujinet_fast ? LISA_CPU_HZ / 1000u :
+                       (uint32_t)((uint64_t)LISA_CPU_HZ * lisaSerialByteUs(&m) / 1000000u);
+                step = LISA_CPU_HZ / 100 - done < step ? LISA_CPU_HZ / 100 - done : step;
+                busy = m.serialb_lisa_count != 0;
+                if (busy) {
+                    sb_first = sb_busy == 0 ? m.cycles : sb_first;
+                    clock_gettime(CLOCK_MONOTONIC, &t0);
+                }
+                lisaRun(&m, step);
+                /* what went in this step, from where the ring's head was (the card adds only at its tail) */
+                for (; out != m.serialb_out; out++) {
+                    sb_hash = (sb_hash ^ m.serialb_to_lisa[head]) * 16777619u;
+                    head = (head + 1) % LISA_SERIALB_TO_LISA;
+                }
+                if (busy) {
+                    clock_gettime(CLOCK_MONOTONIC, &t1);
+                    sb_busy += step;
+                    sb_busy_ns += (uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000000u + (uint64_t)t1.tv_nsec - (uint64_t)t0.tv_nsec;
+                    sb_last = m.cycles;
+                }
+                if (fujinet_fast && m.card_service) {
+                    clock_gettime(CLOCK_MONOTONIC, &t1);
+                    lisaCardIdle(&m, (uint32_t)(t1.tv_sec * 1000 + t1.tv_nsec / 1000000));
+                }
             }
         } else {
             lisaRun(&m, LISA_CPU_HZ / 100);
         }
-        if (m.card_service) {
+        if (m.card_service && !fujinet_fast) {     /* fast: looked at after each millisecond's step, above */
             struct timespec now_ts;
 
             clock_gettime(CLOCK_MONOTONIC, &now_ts);
@@ -1447,6 +1495,9 @@ int main(int argc, char **argv)
         printf("lisarun: Serial B's FujiNet: %u bytes from the Lisa, %u to it, %u lost; %u diskettes mounted\n",
                (unsigned)m.serialb_in, (unsigned)m.serialb_out, (unsigned)m.serialb_dropped,
                (unsigned)m.media_mounts);
+        printf("lisarun: Serial B's FujiNet: bytes waited for the Lisa %.3f s of its time (%.3f s of lisarun's), between "
+               "%.1f s and %.1f s; FNV-1a of those bytes %08x\n", (double)sb_busy / LISA_CPU_HZ, (double)sb_busy_ns / 1e9,
+               (double)sb_first / LISA_CPU_HZ, (double)sb_last / LISA_CPU_HZ, (unsigned)sb_hash);
     }
     if (m.cops.clock_unset) {
         printf("lisarun: COPS clock: never set\n");

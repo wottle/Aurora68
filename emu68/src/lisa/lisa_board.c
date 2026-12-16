@@ -97,6 +97,9 @@ static void syncNow(struct LisaMachine *m)
     updateIrq(m);
 }
 
+static void serialFast(struct LisaMachine *m);                  /* Serial B's FujiNet, lisa.serialb=fast */
+static uint64_t serialFastNext(const struct LisaMachine *m);
+
 static uint64_t nextEvent(struct LisaMachine *m)
 {
     uint64_t t = m->cycles, next = 4096, e;
@@ -125,6 +128,10 @@ static uint64_t nextEvent(struct LisaMachine *m)
     }
     if (m->video.next_vint > t && m->video.next_vint - t < next) {
         next = m->video.next_vint - t;
+    }
+    e = serialFastNext(m);
+    if (e < next) {
+        next = e;
     }
     if (m->fdc.have_rom && next > 256) {
         next = 256;                     /* keep the 6504 close to the 68000 for the shared RAM */
@@ -1234,6 +1241,7 @@ void lisaCardStop(struct LisaMachine *m)
 
 #define SB(field) offsetof(struct lisacard_serial, field)
 #define SB_RETRY_US 1000000u        /* a card that would not start is tried again after this long */
+#define SB_RATE_LOG_US 1000000u     /* the rate in force is told at most this often */
 
 /* the serial part of the host's block */
 static uint8_t *serialBlock(struct LisaMachine *m)
@@ -1459,34 +1467,145 @@ static void serialAfter(struct LisaMachine *m)
         blockWord(s + SB(media_result), (uint32_t)result);
         blockWord(s + SB(media_ack), seq);
     }
-    if (m->serialb_card_count != 0 || m->serialb_lisa_count != 0) {
+    /* a turn at once only while the card is taking what waits for it: a card that took nothing (one without the
+       FujiNet) gets the usual turns, and the ring to the Lisa, which empties at the Lisa's baud rate, never asks for one */
+    if (m->serialb_card_count != 0 && taken != 0) {
         m->service_more = 1;
+    }
+}
+
+/* 17 December 2026: what the Lisa programs on channel B sets Serial B's pace (lisa_scc.h, lisaSccCharUs); a channel
+   not programmed, or at a rate outside 300..57600 baud, is paced as 9600 baud always was */
+uint32_t lisaSerialByteUs(const struct LisaMachine *m)
+{
+    uint32_t baud, us = lisaSccCharUs(&m->scc, LISA_SCC_B, &baud);
+
+    return us != 0 ? us : LISA_SERIALB_BYTE_US;
+}
+
+/* the rate in force, in baud (9600 for the fallback), told once when it changes; no more than once a second */
+static void serialRate(struct LisaMachine *m)
+{
+    uint32_t baud, us = lisaSccCharUs(&m->scc, LISA_SCC_B, &baud);
+
+    if (us == 0) {
+        baud = 9600;
+    }
+    if (baud != m->serialb_baud && m->serialb_now - m->serialb_rate_at >= SB_RATE_LOG_US) {
+        m->serialb_baud = baud;
+        m->serialb_rate_at = m->serialb_now;
+        if (us != 0) {
+            logf_(m, "lisa: FujiNet: Serial B paced at %u baud, as the Lisa set it (%u us a character)", baud, us);
+        } else {
+            logf_(m, "lisa: FujiNet: Serial B paced at %u baud: the Lisa has set no rate for it", baud, 0);
+        }
+    }
+}
+
+/* fast: bytes held a second for DTR (the receiver on, DTR off) are told once a hold, at most once a second */
+static void serialDtrWait(struct LisaMachine *m)
+{
+    if (m->serialb_lisa_count == 0 || lisaSccDtr(&m->scc, LISA_SCC_B)) {
+        m->serialb_dtr_since = 0;
+        m->serialb_dtr_told = 0;
+        return;
+    }
+    if (m->serialb_dtr_since == 0) {
+        m->serialb_dtr_since = m->serialb_now != 0 ? m->serialb_now : 1;
+    } else if (!m->serialb_dtr_told && m->serialb_now - m->serialb_dtr_since >= SB_RATE_LOG_US) {
+        m->serialb_dtr_told = 1;
+        logf_(m, "lisa: FujiNet: lisa.serialb=fast holds %u bytes for the Lisa while it keeps DTR off (WR5 bit 7); "
+              "a program that never raises DTR wants lisa.serialb=wire", m->serialb_lisa_count, 0);
     }
 }
 
 void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
 {
+    uint32_t byte_us;
+
     m->serialb_now = micros;
     serialHook(m);
     if (!m->serialb_fujinet) {
         serialClear(m);
+        m->serialb_quiet = 1;
         return;
     }
+    if (m->serialb_lisa_count != 0 && !lisaSccReceiving(&m->scc, LISA_SCC_B)) {
+        /* the receiver off (a program has closed the port): on a wire the bytes would be lost too, and none
+           is left for the next program that opens it */
+        m->serialb_dropped += m->serialb_lisa_count;
+        m->serialb_lisa_head = m->serialb_lisa_count = 0;
+        return;
+    }
+    if (m->serialb_fast) {
+        m->serialb_quiet = 1;       /* lisaRun puts the bytes in (serialFast); a line paced again starts afresh */
+        serialDtrWait(m);
+        return;
+    }
+    serialRate(m);
     if (m->serialb_lisa_count == 0) {
+        m->serialb_quiet = 1;
         return;
     }
-    /* a line at 9600 baud: each byte a byte's time after the last, or now if the line was quiet longer */
-    if (m->serialb_due + LISA_SERIALB_BYTE_US <= micros) {
+    /* a line at the rate the Lisa has set (9600 baud if it has set none): each byte a character's time after the
+       last, or now if the line was quiet before it; and what a stall (a full FIFO, a host that did not look) has
+       made due is no more than the three characters the FIFO holds */
+    byte_us = lisaSerialByteUs(m);
+    if (m->serialb_quiet && m->serialb_due < micros) {
         m->serialb_due = micros;
+    } else if (micros > m->serialb_due + 3ull * byte_us) {
+        m->serialb_due = micros - 3ull * byte_us;
     }
-    if (micros < m->serialb_due ||
+    m->serialb_quiet = 0;
+    /* as many as are due: a host that looks only each millisecond has two characters due at 19200 baud. Never
+       into a full FIFO: that byte waits, and so does the line */
+    while (m->serialb_lisa_count != 0 && micros >= m->serialb_due &&
+            lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
+        m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
+        m->serialb_lisa_count--;
+        m->serialb_out++;
+        m->serialb_due += byte_us;
+    }
+}
+
+/* 16 December 2026, lisa.serialb=fast: the machine cycles between two bytes, LISA_SERIALB_FAST_CPU of the CPU's at
+   its speed */
+static uint64_t serialFastGap(const struct LisaMachine *m)
+{
+    uint64_t gap = (uint64_t)LISA_SERIALB_FAST_CPU * 16 / m->speed16;
+
+    return gap != 0 ? gap : 1;
+}
+
+/* a byte could go in now, or once the CPU has run a while: one waits, the receiver is on and DTR is on */
+static int serialFastWaiting(const struct LisaMachine *m)
+{
+    return m->serialb_fast && m->serialb_fujinet && m->serialb_lisa_count != 0 &&
+           lisaSccReceiving(&m->scc, LISA_SCC_B) && lisaSccDtr(&m->scc, LISA_SCC_B);
+}
+
+/* lisaRun, at each step: the next byte into channel B's receiver if its time has come and the FIFO has room;
+   otherwise it waits (a receiver off is lisaSerialTick's, which empties the ring) */
+static void serialFast(struct LisaMachine *m)
+{
+    if (!serialFastWaiting(m) || m->cycles < m->serialb_fast_due ||
             !lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
-        return;                     /* not yet, or the FIFO is full (or the receiver off): it waits */
+        return;
     }
     m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
     m->serialb_lisa_count--;
     m->serialb_out++;
-    m->serialb_due += LISA_SERIALB_BYTE_US;
+    m->serialb_fast_due = m->cycles + serialFastGap(m);
+}
+
+/* nextEvent's: the machine cycles to the next look serialFast needs (its time, or a gap on while the FIFO is
+   full), or UINT64_MAX when nothing waits */
+static uint64_t serialFastNext(const struct LisaMachine *m)
+{
+    if (!serialFastWaiting(m)) {
+        return UINT64_MAX;
+    }
+    return m->serialb_fast_due > m->cycles ? m->serialb_fast_due - m->cycles : serialFastGap(m);
 }
 
 /* the native call (lisa_board.h): the block at A0 to the host and back; the block's status */
@@ -2290,6 +2409,7 @@ uint64_t lisaRun(struct LisaMachine *m, uint64_t cycles)
         int used;
 
         syncTo(m, m->cycles);
+        serialFast(m);
         updateIrq(m);
         slice = nextEvent(m);
         if (slice > end - m->cycles) {

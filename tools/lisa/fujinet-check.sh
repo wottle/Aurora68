@@ -31,6 +31,8 @@
 #                both are copied, never written
 #   LISA_ROMS=   the folder with the ROMs ($LISA_OUT/../roms): 341-0175-H, 341-0176-H, 341-0290-B, 342-0172
 #   LISARUN=     lisarun (build/lisa/lisarun, built by tools/lisa/build.sh)
+#   SERIALB=     fast or wire (the default): lisarun's --serialb, the pace of Serial B's bytes to the Lisa
+#                (16 December 2026, lisa.serialb=fast)
 #
 # The places clicked are those of that ProFile's desktop at 1024x768: the disk's icon, its window made as large as
 # the screen, LisaFuji's and Lisa Store's icons in it.
@@ -43,6 +45,8 @@ riptide=${RIPTIDE:-$top/../riptide}
 lisa_out=${LISA_OUT:-$HOME/Documents/aurora68-work/lisa-home/out}
 roms=${LISA_ROMS:-$lisa_out/../roms}
 lisarun=${LISARUN:-$top/build/lisa/lisarun}
+serialb=${SERIALB:-wire}
+case $serialb in fast|wire) ;; *) echo "fujinet-check.sh: SERIALB= is fast or wire"; exit 1 ;; esac
 refs=$here/fujinet-check
 screen="python3 -I $here/fujinet-screen.py"
 tap=fjchk$$
@@ -82,6 +86,7 @@ finish() {
     [ -n "$peer" ] && kill "$peer" 2> /dev/null
     [ -n "$bridge" ] && kill "$bridge" 2> /dev/null && wait "$bridge" 2> /dev/null
     [ -n "$routed" ] && iptables -t nat -D POSTROUTING -s $net.0/24 ! -d $net.0/24 -j MASQUERADE
+    [ -n "$forward" ] && echo "$forward" > /proc/sys/net/ipv4/ip_forward     # as it was before the run
     rm -rf "$work"
 }
 trap 'finish' EXIT
@@ -135,7 +140,11 @@ if [ $mode = live ]; then
     iptables -t nat -A POSTROUTING -s $net.0/24 ! -d $net.0/24 -j MASQUERADE ||
         { echo "fujinet-check.sh: FAILED: the TAP's range cannot be routed out"; exit 1; }
     routed=1
-    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || echo 1 > /proc/sys/net/ipv4/ip_forward
+    old_forward=$(cat /proc/sys/net/ipv4/ip_forward)
+    if [ "$old_forward" != 1 ]; then
+        forward=$old_forward
+        echo 1 > /proc/sys/net/ipv4/ip_forward
+    fi
     python3 -I "$here/fujinet-peer.py" live $net.1 "$out/peer.log" 2> "$out/peer.err" &
 else
     python3 -I "$here/fujinet-peer.py" local $net.1 "$out/peer.log" "$work/leaf.pem" "$work/leaf.key" "$work/feed" \
@@ -193,7 +202,7 @@ run() {     # NAME: the script NAME.lsc on a fresh copy of the ProFile
     cp "$lisa_out/lisa-profile.dc42" "$work/profile.dc42" && cp "$lisa_out/lisa-pm.bin" "$work/pm.bin" || exit 1
     OUT=$out "$lisarun" --hi "$hi" --lo "$lo" --io "$io" --prom "$prom" --profile "$work/profile.dc42" \
         --pm "$work/pm.bin" --date now --speed 4 --ram 128 --years real --desktop 1024x768 \
-        --card "$card -v" --net "$work/net" --fujinet --script "$work/$1.lsc" --screen "$out/$1-last.pbm" \
+        --card "$card -v" --net "$work/net" --serialb $serialb --script "$work/$1.lsc" --screen "$out/$1-last.pbm" \
         > "$out/$1.log" 2>&1
     r=$?
     grep "^lisarun: Serial B's FujiNet\|script" "$out/$1.log" | sed "s/^/  $1: /"
@@ -211,7 +220,7 @@ check() {   # WHAT COMMAND...: one assertion
         failed=1
     fi
 }
-echo "fujinet-check.sh: $mode; the card is $card"
+echo "fujinet-check.sh: $mode, Serial B $serialb; the card is $card"
 run lisafuji || { echo "  FAILED: the LisaFuji run (its log: $out/lisafuji.log)"; failed=1; }
 if [ -f "$out/lisafuji.pbm" ]; then
     check "LisaFuji: 1. FujiNet ready: PASS" $screen find "$out/lisafuji.pbm" "$refs/fuji-test1.pbm" 10 85 220 30

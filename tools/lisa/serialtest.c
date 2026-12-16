@@ -229,6 +229,151 @@ static int hostLoop(struct LisaMachine *m, uint64_t us, uint64_t step, int readi
     return fifo_most;
 }
 
+/* channel B as Lisa OS programs it (OS/source-rs232, device control 5): x16, one stop bit, no parity, both clocks
+   from the baud rate generator, which runs from RTxC's 3.6864 MHz oscillator; the time constant is 115200 / baud - 2 */
+static int rate_lines, dtr_lines;
+static void countLog(struct LisaMachine *m, const char *fmt, unsigned a, unsigned b)
+{
+    (void)m;
+    (void)a;
+    (void)b;
+    if (strstr(fmt, "DTR")) {
+        dtr_lines++;
+    }
+    if (strstr(fmt, "Serial B paced")) {
+        rate_lines++;
+    }
+}
+
+static void programB(struct LisaMachine *m, unsigned tc, unsigned wr4, unsigned wr11, unsigned wr14)
+{
+    sccRegister(m, LISA_SCC_B, 14, 0);
+    sccRegister(m, LISA_SCC_B, 4, (uint8_t)wr4);
+    sccRegister(m, LISA_SCC_B, 11, (uint8_t)wr11);
+    sccRegister(m, LISA_SCC_B, 12, (uint8_t)tc);
+    sccRegister(m, LISA_SCC_B, 13, (uint8_t)(tc >> 8));
+    sccRegister(m, LISA_SCC_B, 14, (uint8_t)wr14);
+}
+
+/* 400 bytes from the card through the receiver at whatever rate is programmed: the time from the first to the last;
+   *paced is 1 if all came, none sooner than its place in the run (k * us) allows, the FIFO never past 3 */
+static uint64_t paceRun(struct LisaMachine *m, uint32_t us, uint64_t step, int *paced)
+{
+    int fifo;
+
+    for (unsigned i = 0; i < 400; i++) {
+        outbox[i] = (uint8_t)(i * 7 + 1);
+    }
+    outbox_len = 400;
+    got_len = 0;
+    m->service_more = 1;
+    fifo = hostLoop(m, 400ull * us + 60000, step, 1);
+    *paced = fifo <= 3 && got_len == 400;
+    for (uint32_t i = 1; i < got_len; i++) {
+        if (got_at[i] - got_at[0] < (uint64_t)i * us) {
+            *paced = 0;
+        }
+    }
+    return got_len == 400 ? got_at[399] - got_at[0] : 0;
+}
+
+/* 16 December 2026, lisa.serialb=fast: the host's loop for `cycles` of the Lisa's time in steps of `step` machine
+   cycles, as the Pi's: a tick, the card's idle turn, then lisaRun, which puts the bytes in itself; the CPU idles with
+   its interrupts masked. Between steps the Lisa reads channel B: reading 0 not at all, 1 all there is, 2 at
+   irregular times (now and then a pause of up to 5 ms, otherwise 1 to 3 bytes). Each byte put in is timed (in_at[],
+   machine cycles, at the end of its step); those put in while the receiver was off are counted in off_in. The
+   FIFO's most is returned. clock_us goes on from where it was. */
+static uint64_t in_at[16384];
+static uint32_t in_len, off_in;
+static uint32_t lcg = 12345;
+
+static uint32_t random16(void)
+{
+    lcg = lcg * 1103515245u + 12345u;
+    return (lcg >> 16) & 0x7fff;
+}
+
+static int fastLoop(struct LisaMachine *m, uint64_t cycles, uint32_t step, int reading)
+{
+    int fifo_most = 0;
+    uint64_t end = m->cycles + cycles, pause_until = 0;
+
+    while (m->cycles < end) {
+        uint32_t out = m->serialb_out;
+        int receiving = lisaSccReceiving(&m->scc, LISA_SCC_B);
+
+        lisaSerialTick(m, clock_us);
+        lisaCardIdle(m, (uint32_t)(clock_us / 1000));
+        out = m->serialb_out < out ? m->serialb_out : out;     /* a tick in fast mode puts nothing in */
+        lisaRun(m, step);
+        clock_us += ((uint64_t)step * 1000000u + LISA_CPU_HZ / 2) / LISA_CPU_HZ;
+        for (; out < m->serialb_out; out++) {
+            if (!receiving || !lisaSccReceiving(&m->scc, LISA_SCC_B)) {
+                off_in++;
+            }
+            if (in_len < sizeof(in_at) / sizeof(in_at[0])) {
+                in_at[in_len++] = m->cycles;
+            }
+        }
+        if (m->scc.ch[LISA_SCC_B].rx_count > fifo_most) {
+            fifo_most = m->scc.ch[LISA_SCC_B].rx_count;
+        }
+        if (reading == 2 && m->cycles < pause_until) {
+            continue;
+        }
+        if (reading == 2 && random16() % 50 == 0) {
+            pause_until = m->cycles + random16() % (LISA_CPU_HZ / 200);
+            continue;
+        }
+        for (unsigned n = reading == 2 ? random16() % 3 + 1 : 3; reading && n && m->scc.ch[LISA_SCC_B].rx_count &&
+                got_len < sizeof(got); n--) {
+            got_at[got_len] = m->cycles;
+            got[got_len++] = lisaSccRead(&m->scc, LISA_SCC_B, 1);
+        }
+    }
+    return fifo_most;
+}
+
+/* fast: n bytes of a pattern from the card; the counts and timings start afresh */
+static void fastAnswer(struct LisaMachine *m, uint32_t n, uint32_t seed)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        outbox[i] = (uint8_t)(i * 13 + seed + (i >> 8));
+    }
+    outbox_len = n;
+    got_len = 0;
+    in_len = 0;
+    off_in = 0;
+    m->service_more = 1;
+}
+
+/* the bytes the Lisa read are the pattern's, all n of them, in order */
+static int fastSame(uint32_t n, uint32_t seed)
+{
+    if (got_len != n) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        if (got[i] != (uint8_t)(i * 13 + seed + (i >> 8))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* the least time between two bytes put in, in machine cycles */
+static uint64_t fastLeastGap(void)
+{
+    uint64_t least = UINT64_MAX;
+
+    for (uint32_t i = 1; i < in_len; i++) {
+        if (in_at[i] - in_at[i - 1] < least) {
+            least = in_at[i] - in_at[i - 1];
+        }
+    }
+    return least;
+}
+
 /* an M: operation through the card; its result, or -999 if it was never acknowledged */
 static int mediaOp(struct LisaMachine *m, unsigned op, uint32_t total, const void *data, unsigned len)
 {
@@ -435,6 +580,98 @@ int main(void)
     check("4 KB: no faster than 9600 baud", ok, 1);
     check("4 KB: the time it takes, about 4.3 s", got_len > 0 && got_at[got_len - 1] - got_at[0] < 4096ull * LISA_SERIALB_BYTE_US + 20000, 1);
 
+    /* 17 December 2026: the pace is the rate the Lisa programs. Lisa OS sets time constant 10 for 9600 baud and 4 for
+       19200 (115200 / baud - 2) with WR4 $44 and WR11 $D0, WR14 1; a character is ten bits */
+    {
+        int paced;
+        uint64_t t9600, t19200;
+
+        m->log = countLog;
+        hostLoop(m, 2000000, 10000, 0);
+        check("an unchanged rate is not told again", rate_lines, 0);
+        programB(m, 4, 0x44, 0xd0, 1);
+        hostLoop(m, 2000000, 10000, 0);
+        programB(m, 10, 0x44, 0xd0, 1);
+        hostLoop(m, 2000000, 10000, 0);
+        check("each change told once (19200, then 9600 again)", rate_lines, 2);
+        programB(m, 14, 0x44, 0xd0, 1);
+        hostLoop(m, 100000, 1000, 0);
+        programB(m, 10, 0x44, 0xd0, 1);
+        hostLoop(m, 100000, 1000, 0);
+        check("a change again within a second waits to be told", rate_lines, 3);
+        hostLoop(m, 2000000, 10000, 0);
+        check("and is told when the second is up", rate_lines, 4);
+        sccRegister(m, LISA_SCC_B, 14, 0);
+        check("not programmed: 9600 baud's character time", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 10, 0x44, 0xd0, 1);
+        check("TC 10: 1042 us a character (9600 baud)", (long)lisaSerialByteUs(m), 1042);
+        t9600 = paceRun(m, lisaSerialByteUs(m), 100, &paced);
+        check("9600 programmed: 400 bytes paced", paced, 1);
+        programB(m, 4, 0x44, 0xd0, 1);
+        check("TC 4: 521 us a character (19200 baud)", (long)lisaSerialByteUs(m), 521);
+        t19200 = paceRun(m, lisaSerialByteUs(m), 100, &paced);
+        check("19200 programmed: 400 bytes paced", paced, 1);
+        check("19200 takes about half the time of 9600", t9600 > 0 && t19200 > 0 &&
+              t9600 > 19 * t19200 / 10 && t9600 < 21 * t19200 / 10, 1);
+        check("the last byte of 400 at 19200: no sooner than 399 characters", t19200 >= 399ull * 521, 1);
+        check("19200: nothing lost", (long)m->serialb_dropped, 0);
+        /* the Pi looks once a millisecond (SLICE_CYCLES): at 19200 baud that is two characters a look */
+        t19200 = paceRun(m, lisaSerialByteUs(m), 1000, &paced);
+        check("19200, a look a millisecond: paced and never past the FIFO", paced, 1);
+        check("19200, a look a millisecond: the rate kept (within 3%)", t19200 >= 399ull * 521 &&
+              t19200 <= 399ull * 521 * 103 / 100, 1);
+        /* a stall: the Lisa does not read for 50 ms with the line busy, then reads: no more than the FIFO's 3 at the
+           first look, and the paced rate after */
+        {
+            uint32_t us = lisaSerialByteUs(m), first;
+            int fifo, ok;
+
+            for (unsigned i = 0; i < 400; i++) {
+                outbox[i] = (uint8_t)(i * 3 + 5);
+            }
+            outbox_len = 400;
+            got_len = 0;
+            m->service_more = 1;
+            fifo = hostLoop(m, 50000, 1000, 0);
+            check("stall: the FIFO holds 3", fifo, 3);
+            fifo = hostLoop(m, 1000, 1000, 1);
+            first = got_len;
+            check("stall: at most 3 bytes at the first look", first >= 3 && first <= 4, 1);
+            check("stall: the burst is the FIFO's, not more", fifo <= 3, 1);
+            hostLoop(m, 400ull * us, 1000, 1);
+            /* from the burst on, no faster than the line: the bytes after the first look, less the FIFO's 3 */
+            ok = got_len > first + 10 && got_at[got_len - 1] - got_at[first] + 1000 >= (uint64_t)(got_len - 1 - first - 3) * us;
+            check("stall: after it the paced rate", ok, 1);
+            check("stall: the rest arrives", got_len >= 300, 1);
+        }
+        programB(m, 10, 0x4c, 0xd0, 1);     /* two stop bits: eleven bits */
+        check("TC 10, two stop bits: 1146 us", (long)lisaSerialByteUs(m), 1146);
+        programB(m, 10, 0x47, 0xd0, 1);     /* parity on, 1 stop: eleven bits */
+        check("TC 10, parity: 1146 us", (long)lisaSerialByteUs(m), 1146);
+        programB(m, 10, 0x04, 0xd0, 1);     /* x1 clock: 153600 baud, out of range */
+        check("x1 clock at TC 10 (153600 baud): 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 0, 0x44, 0xd0, 1);      /* 57600 baud, the fastest taken */
+        check("TC 0 (57600 baud): 174 us", (long)lisaSerialByteUs(m), 174);
+        programB(m, 0, 0x04, 0xd0, 1);      /* x1: 921600 baud */
+        check("TC 0, x1 clock (921600 baud): 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 11, 0x44, 0xd0, 1);     /* 8861 baud, between the usual */
+        check("TC 11 (8862 baud): 1129 us", (long)lisaSerialByteUs(m), 1129);
+        programB(m, 0xffff, 0x44, 0xd0, 1); /* under 2 baud */
+        check("TC 65535 (about 2 baud): 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 4, 0x44, 0xd0, 0);      /* generator off */
+        check("generator off: 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 4, 0x44, 0x08, 1);      /* the receiver's clock not the generator's */
+        check("receive clock not the generator: 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 4, 0x40, 0xd0, 1);      /* WR4 sync mode */
+        check("sync mode: 9600's", (long)lisaSerialByteUs(m), 1042);
+        programB(m, 40, 0x44, 0xd0, 3);     /* PCLK (5.09376 MHz) as the generator's source: TC 40 is 3790 baud */
+        check("PCLK source, TC 40: 2639 us", (long)lisaSerialByteUs(m), 2639);
+        sccRegister(m, LISA_SCC_B, 14, 0);  /* and back as a reset leaves it */
+        sccRegister(m, LISA_SCC_B, 4, 0x04);
+        sccRegister(m, LISA_SCC_B, 11, 0x08);
+        check("back to unprogrammed: 9600's", (long)lisaSerialByteUs(m), 1042);
+    }
+
     /* a Lisa that does not read: the FIFO fills to 3, the rest waits, nothing lost */
     memcpy(outbox, big, 1000);
     outbox_len = 1000;
@@ -446,6 +683,172 @@ int main(void)
     hostLoop(m, 1200000, 1000, 1);
     check("then reading: all 1000", got_len == 1000 && memcmp(got, big, 1000) == 0, 1);
     check("nothing lost on the way", (long)m->serialb_dropped, 0);
+
+    /* The final review (16 December 2026): nothing keeps the card hurried while no program talks. A Lisa that
+       switches its receiver off with an answer on the way (a program quit in the middle of one): the bytes are
+       lost, as on a wire, and the card goes back to a turn each LISA_LTCP_EVERY_MS */
+    memcpy(outbox, big, 1000);
+    outbox_len = 1000;
+    got_len = 0;
+    m->service_more = 1;
+    hostLoop(m, 20000, 1000, 1);
+    check("receiver off: some of the answer still on its way", m->serialb_lisa_count > 0, 1);
+    {
+        uint32_t dropped = m->serialb_dropped, waiting = m->serialb_lisa_count;
+        int before;
+
+        sccRegister(m, LISA_SCC_B, 3, 0xc0);    /* receiver off */
+        before = turns;
+        hostLoop(m, 100000, 1000, 0);
+        check("receiver off: the ring to the Lisa emptied", (long)m->serialb_lisa_count, 0);
+        check("receiver off: its bytes counted lost", (long)(m->serialb_dropped - dropped), (long)waiting);
+        check("receiver off: no hurried turns (about one each 10 ms)", turns - before <= 12, 1);
+        check("receiver off: no turn asked for at once", m->service_more, 0);
+        sccRegister(m, LISA_SCC_B, 3, 0xc1);    /* on again */
+        got_len = 0;
+        hostLoop(m, 100000, 1000, 1);
+        check("receiver on again: nothing stale arrives", (long)got_len, 0);
+    }
+    /* a card that never takes what the Lisa sends (an older card's program, without the FujiNet): the bytes wait,
+       with no hurried turns after the first */
+    take_limit = 0;
+    from_lisa_len = 0;
+    lisaSends(m, "XYZ");
+    hostLoop(m, 2000, 1000, 1);
+    {
+        int before = turns;
+
+        hostLoop(m, 100000, 1000, 1);
+        check("never taken: the bytes wait", (long)m->serialb_card_count, 3);
+        check("never taken: no hurried turns (about one each 10 ms)", turns - before <= 12, 1);
+    }
+    take_limit = LISACARD_SB_DATA;
+    got_len = 0;
+    hostLoop(m, 50000, 1000, 1);
+    check("taken at last: all of it", from_lisa_len == 3 && memcmp(from_lisa, "XYZ", 3) == 0, 1);
+    check("taken at last: and back", got_len == 3 && memcmp(got, "XYZ", 3) == 0, 1);
+
+    /* 16 December 2026, lisa.serialb=fast: the owner asked for Serial B's FujiNet as fast as the emulated Lisa takes
+       its bytes. Channel B as Lisa Store sets it (19200 baud, 521 us a character), DTR on as Lisa OS has it (WR5 $E8),
+       the CPU idling, the bytes put in by lisaRun */
+    {
+        const uint64_t gap = LISA_SERIALB_FAST_CPU;                 /* machine cycles at the Lisa's own speed */
+        const uint64_t wire = 4000ull * 521 * LISA_CPU_HZ / 1000000;  /* 4000 bytes at 19200 baud */
+        uint32_t step = 64, dropped = m->serialb_dropped, waiting;
+        int fifo, before;
+
+        wrWord(ram + CODE, 0x60fe);                 /* bra.s * */
+        m68k_set_reg(M68K_REG_SR, 0x2700);
+        m68k_set_reg(M68K_REG_PC, CODE);
+        programB(m, 4, 0x44, 0xd0, 1);
+        sccRegister(m, LISA_SCC_B, 5, 0xe8);
+        m->serialb_fast = 1;
+
+        fastAnswer(m, 4000, 1);
+        fifo = fastLoop(m, wire, step, 1);
+        check("fast: all 4000, in order", fastSame(4000, 1), 1);
+        check("fast: never past the FIFO", fifo <= 3, 1);
+        check("fast: nothing lost", (long)(m->serialb_dropped - dropped), 0);
+        check("fast: in less than half of 19200 baud's time", in_len == 4000 && in_at[3999] - in_at[0] < wire / 2, 1);
+        check("fast: no two bytes closer than LISA_SERIALB_FAST_CPU", fastLeastGap() + step > gap, 1);
+        check("fast: no faster than that on the whole", in_len == 4000 && in_at[3999] - in_at[0] + step > 3999 * gap, 1);
+        check("fast: the ticks pace nothing (no rate change told)", m->serialb_quiet, 1);
+
+        /* a Lisa that does not read: 3 in the FIFO, the rest waits; then one that reads at irregular times */
+        fastAnswer(m, 1000, 2);
+        fifo = fastLoop(m, LISA_CPU_HZ / 10, step, 0);
+        check("fast, not reading: the FIFO holds 3", fifo, 3);
+        check("fast, not reading: no more put in", (long)in_len, 3);
+        check("fast, not reading: the rest waits", (long)m->serialb_lisa_count, 997);
+        fastLoop(m, LISA_CPU_HZ, step, 2);
+        check("fast, then reading now and then: all 1000 in order", fastSame(1000, 2), 1);
+
+        /* a long stream through the 8 KB ring, read at irregular times */
+        lcg = 99;
+        fastAnswer(m, 12000, 3);
+        fifo = fastLoop(m, 20ull * LISA_CPU_HZ, step, 2);
+        check("fast, a long stream read now and then: all 12000 in order", fastSame(12000, 3), 1);
+        check("fast, a long stream: never past the FIFO", fifo <= 3, 1);
+        check("fast, a long stream: nothing lost", (long)(m->serialb_dropped - dropped), 0);
+        check("fast, a long stream: never closer than the gap", fastLeastGap() + step > gap, 1);
+
+        /* the receiver off: nothing put in; the ring emptied by the tick, counted lost, as on a wire */
+        fastAnswer(m, 1000, 4);
+        fastLoop(m, LISA_CPU_HZ / 100, step, 0);
+        while (m->scc.ch[LISA_SCC_B].rx_count) {
+            lisaSccRead(&m->scc, LISA_SCC_B, 1);
+        }
+        sccRegister(m, LISA_SCC_B, 3, 0xc0);
+        waiting = m->serialb_lisa_count;
+        in_len = 0;
+        lisaRun(m, LISA_CPU_HZ / 100);
+        check("fast, receiver off: lisaRun puts nothing in", (long)m->scc.ch[LISA_SCC_B].rx_count, 0);
+        check("fast, receiver off: answer still waiting before a tick", m->serialb_lisa_count == waiting && waiting > 0, 1);
+        dropped = m->serialb_dropped;
+        fastLoop(m, LISA_CPU_HZ / 10, step, 1);
+        check("fast, receiver off: nothing put in", (long)in_len + (long)off_in, 0);
+        check("fast, receiver off: the ring emptied", (long)m->serialb_lisa_count, 0);
+        check("fast, receiver off: its bytes counted lost", (long)(m->serialb_dropped - dropped), (long)waiting);
+        sccRegister(m, LISA_SCC_B, 3, 0xc1);
+        dropped = m->serialb_dropped;
+
+        /* DTR off (Lisa OS's receive handshake: its buffer is nearly full): the bytes wait; on again, they come */
+        sccRegister(m, LISA_SCC_B, 5, 0x68);
+        fastAnswer(m, 500, 5);
+        fastLoop(m, LISA_CPU_HZ / 10, step, 1);
+        check("fast, DTR off: nothing put in", (long)in_len, 0);
+        check("fast, DTR off: the answer waits", (long)m->serialb_lisa_count, 500);
+        m->log = countLog;
+        dtr_lines = 0;
+        fastLoop(m, LISA_CPU_HZ / 2, step, 1);
+        check("fast, DTR off half a second: not told yet", dtr_lines, 0);
+        fastLoop(m, LISA_CPU_HZ, step, 1);
+        check("fast, DTR off over a second: told once", dtr_lines, 1);
+        fastLoop(m, 2ull * LISA_CPU_HZ, step, 1);
+        check("fast, DTR off longer: not told again", dtr_lines, 1);
+        check("fast, DTR off all that time: still nothing put in", (long)in_len, 0);
+        sccRegister(m, LISA_SCC_B, 5, 0xe8);
+        fastLoop(m, LISA_CPU_HZ / 2, step, 1);
+        check("fast, DTR on again: all 500 in order", fastSame(500, 5), 1);
+        check("fast, DTR: nothing lost", (long)(m->serialb_dropped - dropped), 0);
+
+        /* a 68000 four times the Lisa's: a quarter of the gap in machine time */
+        lisaSetSpeed(m, 64);
+        fastAnswer(m, 2000, 6);
+        fastLoop(m, LISA_CPU_HZ / 2, 16, 1);
+        check("fast at speed 4: all 2000 in order", fastSame(2000, 6), 1);
+        check("fast at speed 4: a quarter of the gap", fastLeastGap() + 16 > gap / 4 && fastLeastGap() < gap, 1);
+        lisaSetSpeed(m, 16);
+
+        /* fast off: the wire's pace again, and lisaRun alone puts nothing in */
+        m->serialb_fast = 0;
+        fastAnswer(m, 100, 7);
+        lisaCardIdle(m, (uint32_t)(clock_us / 1000));
+        before = (int)m->serialb_out;
+        lisaRun(m, LISA_CPU_HZ / 100);
+        check("wire: lisaRun alone puts nothing in", (long)m->serialb_out - before, 0);
+        while (m->serialb_lisa_count) {
+            lisaSerialTick(m, clock_us += 1000);
+            while (m->scc.ch[LISA_SCC_B].rx_count) {
+                lisaSccRead(&m->scc, LISA_SCC_B, 1);
+            }
+        }
+        {
+            int paced;
+            uint64_t t = paceRun(m, 521, 1000, &paced);
+
+            check("wire after fast: 19200 baud's pace kept", paced, 1);
+            check("wire after fast: 400 bytes in about 0.21 s", t >= 399ull * 521 && t < 399ull * 521 + 3000, 1);
+            sccRegister(m, LISA_SCC_B, 5, 0x68);    /* DTR off: the wire's pace does not look at it */
+            t = paceRun(m, 521, 1000, &paced);
+            check("wire ignores DTR: 400 bytes paced in", paced, 1);
+            check("wire ignores DTR: in about 0.21 s", t >= 399ull * 521 && t < 399ull * 521 + 3000, 1);
+            check("wire ignores DTR: nothing told", dtr_lines, 1);
+        }
+        programB(m, 0, 0x04, 0x08, 0);              /* back as a reset leaves it */
+        sccRegister(m, LISA_SCC_B, 5, 0x68);
+        got_len = 0;
+    }
 
     /* M: a valid 400 KB DiskCopy 4.2 image goes in the drive */
     makeDc42(image);
