@@ -53,6 +53,7 @@
 #include "psmac_windows.h"
 #include "psmac_files.h"
 #include "psmac_recovery.h"
+#include "psmac_restart.h"
 
 const char *psmac_option(const char *key);                                  /* psmac_bus.c */
 uint32_t psmac_mac_rd32(uint32_t logical, int *ok);                         /* psmac_bus.c */
@@ -1361,16 +1362,13 @@ static void front_png_done(int c)
 }
 
 /* ---- control ---- */
-#define PM_RSTC (PSMAC_PERIPH_HI + 0x10001cu)
-#define PM_WDOG (PSMAC_PERIPH_HI + 0x100024u)
 static uint32_t pi_reset_at;
 static void pi_reset_poll(void)
 {
     if (!pi_reset_at || (int32_t)(now_ms() - pi_reset_at) < 0) return;
     if (own && !psmac_card_idle() && (int32_t)(now_ms() - pi_reset_at) < 10000) return;   /* the Power Macintosh's disk and settings reach the card first */
-    wr32le(PM_WDOG, 0x5a000000u | 10u);                         /* ten of the watchdog's 16 us ticks */
-    wr32le(PM_RSTC, 0x5a000020u);                               /* a full reset when it runs out */
     pi_reset_at = 0;
+    psmac_pi_restart("the remote control asked for it");        /* psmac_restart.c: also boots partition 0 next */
 }
 uint32_t psmac_restart_pc(void)                               /* ExecutionLoop.c: the ROM's reset entry, its second long */
 {

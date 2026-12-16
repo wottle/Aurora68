@@ -508,7 +508,7 @@ which can then come out of config.txt.
 Lines in the log to send back: every `[PSMAC:EDID]` line (the first, `the firmware's EDID: N blocks in U
 us`, says whether the firmware gave the EDID at all; then the monitor, its sound, a line per mode with
 its judgement, the suggestion and the mode in use), `[CARD] aurora68-display.txt: N bytes written and read
-back`, `[PSMAC:EDID] the whole Pi restarts now (its watchdog)`, after the restart `[PSMAC:EDID] the card:
+back`, `[PSMAC:RESTART] the whole Pi restarts now (its watchdog)` (`[PSMAC:EDID]` before 16 December 2026), after the restart `[PSMAC:EDID] the card:
 config.txt read (it includes aurora68-display.txt), ...; a new mode waits to be confirmed`, `[MAC] A68 Screen Setup: a
 new HDMI mode waits to be kept`, `[MAC] A68 Display: ...`, and from the heartbeat `display 1 (HDMI): ...
 VideoCore N frames in 5 s, longest U us in B bands, turned 90` for a rotated screen.
