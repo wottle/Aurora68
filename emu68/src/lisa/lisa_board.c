@@ -1459,7 +1459,9 @@ static void serialAfter(struct LisaMachine *m)
         blockWord(s + SB(media_result), (uint32_t)result);
         blockWord(s + SB(media_ack), seq);
     }
-    if (m->serialb_card_count != 0 || m->serialb_lisa_count != 0) {
+    /* a turn at once only while the card is taking what waits for it: a card that took nothing (one without the
+       FujiNet) gets the usual turns, and the ring to the Lisa, which empties at 9600 baud, never asks for one */
+    if (m->serialb_card_count != 0 && taken != 0) {
         m->service_more = 1;
     }
 }
@@ -1472,6 +1474,13 @@ void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
         serialClear(m);
         return;
     }
+    if (m->serialb_lisa_count != 0 && !lisaSccReceiving(&m->scc, LISA_SCC_B)) {
+        /* the receiver off (a program has closed the port): on a wire the bytes would be lost too, and none
+           is left for the next program that opens it */
+        m->serialb_dropped += m->serialb_lisa_count;
+        m->serialb_lisa_head = m->serialb_lisa_count = 0;
+        return;
+    }
     if (m->serialb_lisa_count == 0) {
         return;
     }
@@ -1481,7 +1490,7 @@ void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
     }
     if (micros < m->serialb_due ||
             !lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
-        return;                     /* not yet, or the FIFO is full (or the receiver off): it waits */
+        return;                     /* not yet, or the FIFO is full: it waits */
     }
     m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
     m->serialb_lisa_count--;

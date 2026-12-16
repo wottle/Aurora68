@@ -41,6 +41,8 @@ uint8_t lisaSccRead(struct LisaScc *scc, int channel, int data);
 void lisaSccWrite(struct LisaScc *scc, int channel, int data, uint8_t value);
 /* a character from outside into a channel's receiver; 0 if the FIFO was full */
 int lisaSccReceive(struct LisaScc *scc, int channel, uint8_t byte);
+/* 1 if a channel's receiver is on (WR3 bit 0) */
+int lisaSccReceiving(const struct LisaScc *scc, int channel);
 /* the interrupt line (WR9 MIE and any enabled pending interrupt) */
 int lisaSccIrq(const struct LisaScc *scc);
 

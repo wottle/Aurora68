@@ -447,6 +447,50 @@ int main(void)
     check("then reading: all 1000", got_len == 1000 && memcmp(got, big, 1000) == 0, 1);
     check("nothing lost on the way", (long)m->serialb_dropped, 0);
 
+    /* The final review (16 December 2026): nothing keeps the card hurried while no program talks. A Lisa that
+       switches its receiver off with an answer on the way (a program quit in the middle of one): the bytes are
+       lost, as on a wire, and the card goes back to a turn each LISA_LTCP_EVERY_MS */
+    memcpy(outbox, big, 1000);
+    outbox_len = 1000;
+    got_len = 0;
+    m->service_more = 1;
+    hostLoop(m, 20000, 1000, 1);
+    check("receiver off: some of the answer still on its way", m->serialb_lisa_count > 0, 1);
+    {
+        uint32_t dropped = m->serialb_dropped, waiting = m->serialb_lisa_count;
+        int before;
+
+        sccRegister(m, LISA_SCC_B, 3, 0xc0);    /* receiver off */
+        before = turns;
+        hostLoop(m, 100000, 1000, 0);
+        check("receiver off: the ring to the Lisa emptied", (long)m->serialb_lisa_count, 0);
+        check("receiver off: its bytes counted lost", (long)(m->serialb_dropped - dropped), (long)waiting);
+        check("receiver off: no hurried turns (about one each 10 ms)", turns - before <= 12, 1);
+        check("receiver off: no turn asked for at once", m->service_more, 0);
+        sccRegister(m, LISA_SCC_B, 3, 0xc1);    /* on again */
+        got_len = 0;
+        hostLoop(m, 100000, 1000, 1);
+        check("receiver on again: nothing stale arrives", (long)got_len, 0);
+    }
+    /* a card that never takes what the Lisa sends (an older card's program, without the FujiNet): the bytes wait,
+       with no hurried turns after the first */
+    take_limit = 0;
+    from_lisa_len = 0;
+    lisaSends(m, "XYZ");
+    hostLoop(m, 2000, 1000, 1);
+    {
+        int before = turns;
+
+        hostLoop(m, 100000, 1000, 1);
+        check("never taken: the bytes wait", (long)m->serialb_card_count, 3);
+        check("never taken: no hurried turns (about one each 10 ms)", turns - before <= 12, 1);
+    }
+    take_limit = LISACARD_SB_DATA;
+    got_len = 0;
+    hostLoop(m, 50000, 1000, 1);
+    check("taken at last: all of it", from_lisa_len == 3 && memcmp(from_lisa, "XYZ", 3) == 0, 1);
+    check("taken at last: and back", got_len == 3 && memcmp(got, "XYZ", 3) == 0, 1);
+
     /* M: a valid 400 KB DiskCopy 4.2 image goes in the drive */
     makeDc42(image);
     check("status: no diskette", mediaOp(m, LISACARD_MEDIA_STATUS, 0, 0, 0), 0);

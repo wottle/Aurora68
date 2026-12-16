@@ -146,6 +146,11 @@ int lisaSccReceive(struct LisaScc *scc, int channel, uint8_t byte)
     return 1;
 }
 
+int lisaSccReceiving(const struct LisaScc *scc, int channel)
+{
+    return (scc->ch[channel & 1].wr[3] & 0x01) != 0;
+}
+
 static void transmit(struct LisaScc *scc, int channel, uint8_t byte)
 {
     struct LisaSccChannel *c = &scc->ch[channel];
