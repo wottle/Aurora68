@@ -317,9 +317,15 @@ open. Aurora68 does not and will not change that protection.
 What it can do is be the owner's Lisa while it builds. `build-lisa-os.sh --vsrom FILE` takes a dump of
 that Lisa's own video state ROM, and every step then runs as a Lisa with that number; what the Office
 System ties, it ties to the real machine. (`lisarun` has taken `--vsrom` since the first day; the option
-hands it to every run of a build.) The plumbing was tried with a stand-in file; no real ROM dump was to
-hand, so no build has been made with one. Without the option the other way is the old one: build without
+hands it to every run of a build.) Without the option the other way is the old one: build without
 the applications (`--software off`) and install them on the real Lisa from their disks.
+
+On 16 December 2026 a real VSROM was used for the first time: the LisaFPGA's (its `VSROM_H.mem`, one hex
+byte a line, written out as the 256-byte file the option takes). The first try stopped in the Workshop's
+installation, because the board's model of that ROM was wrong: the boot ROM's serial-number check failed.
+With the model fixed (docs/28-lisa.md, section 62) the ROM gives serial number 001-06834, and the whole
+build ran as that Lisa (section 62 has the run). The ROM is Apple's and is not in the repository;
+`tools/lisa/videotest.c` checks it when given the file.
 
 ### 7.4 Getting the image there
 

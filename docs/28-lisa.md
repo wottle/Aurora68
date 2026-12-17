@@ -235,7 +235,7 @@ Section 10 says what was built of this on 13 December 2026; the table is the pla
 - Whether the COPS must be emulated at instruction level for the clock and power-off to satisfy Lisa OS, or whether a
   message-level model is enough.
 - How a real VSROM lays out its serial number (section 10.2 has the ROM's side of it), and how a user's own Lisa's
-  VSROM is read.
+  VSROM is read. The first part was answered on 16 December 2026 with the LisaFPGA's ROM (section 62).
 - Whether MAME's limit check on special segments matches any machine. It differs from the schematic reading. A boot
   ROM listing would show which one the ROM depends on.
 - The interpreter's speed on a Pi 3A+ against a Pi 4 (stage 2).
@@ -281,6 +281,7 @@ model. None came from LisaEm's or LisaFPGA's code.
    because of video collisions, and Musashi does not time the reads inside one MOVEM, so the model does not sample by
    cycle: it serves the bits in order, counted from the interrupt's edge. Without a VSROM the board makes up a number with a valid
    checksum. With a VSROM, the loops are taken from it by a rule that is untested until a real VSROM is supplied.
+   (The first rule was wrong; section 62 has the one a real VSROM passes with.)
 4. **The SCC (error 56).** The ROM reads back register 2 on channel A, then sets channel B to local loopback and sends
    every byte from 0 to 255 to itself. A stub that answered fixed values failed; the Z8530 model passes.
 
@@ -521,7 +522,9 @@ The Pi has no floppy drive and no ProFile, so the kernel takes them from the SD 
 With the video state ROM (341-0229) from the card, the boot ROM loops at $FE2DC6 to $FE2DCE with a white screen.
 `lisarun --vsrom` does the same; without the ROM it boots. Our reading of the serial number the boot ROM takes from
 that ROM is not yet right. Until it is, the kernel leaves the ROM out unless `lisa.vsrom=on`, and the board makes the
-timing up as it did before.
+timing up as it did before. (16 December 2026: it was the serial number's two blocks, taken from the wrong pages, and
+the frame's end; with the LisaFPGA's VSROM the boot ROM now passes. Section 62. The kernel still leaves a ROM out
+unless `lisa.vsrom=on`.)
 
 ### 14.3 The clock
 
@@ -4981,3 +4984,72 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
 - Lisa Store's applications dragged from a mounted diskette to the ProFile on the Pi; Serial A; a hardware
   FujiNet beside this one. LisaFuji's test 2 shows the responder's stand-in adapter (127.0.0.1, `lisaem-host`),
   as on LisaEm.
+
+## 62. A real video state ROM: the LisaFPGA's, 16 December 2026
+
+The owner asked for a ProFile image for their LisaFPGA board with the Office System 3.2 Desktop Manager, Lisa
+Store and all the applications, the applications tied to that board's serial number. The board's VSROM is
+`VSROM_H.mem` in its sources (one hex byte a line), written out as the 256-byte file `--vsrom` takes. It is
+Apple's and is not in this repository. The first `build-lisa-os.sh --vsrom` stopped in its first step:
+the Workshop's installation showed garbage and never read the ProFile.
+
+### 62.1 What was wrong
+
+Evidence first. `lisarun --vsrom` alone with the ROM loops at $FE2DC6 (waiting for a COPS byte, white
+screen; section 14.2 saw the same with another dump). A trace with and without the ROM is the same up to
+the boot ROM's serial-number reader at $FE0BF6. With the ROM it comes back with carry clear and the ROM
+takes `bset #2,d7` at $FE0BD4 and the error path at $FE139A: the serial number's checksum failed.
+
+The ROM's four pages (video address bits 14 and 8 select them) hold two different serial blocks: pages 0
+and 1 the same, pages 2 and 3 the same. Decoded as Lisa OS's `SERNUM` (LISA_OS/OS/source-SERNUM) does,
+page 2's block and then page 0's pass the checksum (nibbles 0-19 and 23 add to 51, the three checksum
+digits are 0 5 1); either alone twice, or page 0 first, do not. The old rule took "the first two pages
+after the interrupt with a valid block": pages 2 and 3, the same block twice.
+
+`SERNUM` (and the boot ROM's copy of it) waits for the retrace interrupt, reads the first 56 bits at once,
+while the screen is blank (pages 2 and 3), waits about 1,720 cycles and reads the second 56, which fall on
+the first lines of the next frame (pages 0 and 1). So: block 0 is the page at the interrupt's edge, block
+1 the page about 875 states later.
+
+Two more errors showed in the frame, read against LisaFPGA's `CPU_board.sv` (the board that runs this ROM,
+read only): bit 3 of a ROM byte clears the video address only while video address bit 7 is high (the old
+model ended the frame at the first bit 3: 371 lines, where the board runs 379), and words are shown only
+while address bit 14 is low (the old model counted the blanking lines in: 720 x 371). The interrupt is bit
+5 as the address counts into bit 14 (`_VSIR = ~(VSIR & VA_overflow)`, latched until the mask is set); the
+old reading (bit 5 low) happened to give the same state with this ROM, and is replaced by the board's.
+
+### 62.2 The fix and its test
+
+`lisa_video.c` now unrolls the frame as the board's counters run it, and takes the serial blocks from the
+page at the interrupt's edge and the page 875 states on. Without a ROM nothing changes: the built-in table
+and the made-up number are the same bytes (`videotest` checks a hash of them).
+
+`tools/lisa/videotest.c` (built by `tools/lisa/build.sh`): `videotest [VSROM [SERIAL]]`, or the file
+`LISA_VSROM` names; without one the ROM's half is skipped. With the old code and the LisaFPGA's ROM it
+failed 5 of 11 (720 x 371, 371 lines, 16,651 words shown, the serial number failing its checksum); now all
+pass: 720 x 364, 379 lines of 56 states (21,224 states, 84,896 cycles), 45 words on each of 364 lines and
+4 after them (the board shows them too; they are past the 32 KiB page), the interrupt at state 20,388, 58.90
+times a second, and serial number **001-06834**, which `SERNUM` returns as 72,370 ($11AB2: 1 in the high
+word, 6,834 in the low). With it the boot ROM passes and shows its tests. The other board tests pass and
+the Pi kernel builds with no new warning.
+
+### 62.3 The build for the LisaFPGA
+
+    sh tools/lisa/build-lisa-os.sh --home /work/lisa-home --out /work/lisa-home/fpga/out --disk 10 \
+        --desktop 1024x768 --store --vsrom /work/lisa-home/fpga/VSROM_H.bin --fresh
+
+All seven steps finished, and the two `--desktop` steps after them; the boot check reached the desktop
+(583.7 s). 16 applications on the 10 MB ProFile; LabeList left out as before (its disk is tied to Lisa
+76,295; the build names this Lisa as 72,370, the number above). The protected tools (T2, T3, T4, T5, T10)
+carry 72,370. With `lisarun --stock --vsrom` (68000, 2 MB, none of Aurora68's additions) LisaWrite and
+LisaCalc open; the same LisaCalc run without the ROM says "this copy of the LisaCalc tool is not licensed
+for use on this Lisa". LisaWrite is not protected, so it opens either way.
+
+`lisaimage.py to-image` made the `profile.image` for ESProFile: 19,456 blocks, 10,350,592 bytes. The
+parameter memory (`lisa-pm.bin`) stays behind: the LisaFPGA keeps its own. On it, start from the ProFile:
+pick the image in the Selector, or with the image as ESProFile's default, set the startup device in the
+Preferences.
+
+The larger screen is Aurora68's own hardware (`lisaSetDesktop`'s words in I/O space). The LisaFPGA's 1024 x
+768 is its HDMI output mode, which scales the Lisa's 720 x 364; it offers no larger screen, so this system
+runs on it at 720 x 364, as it does on any Lisa.
