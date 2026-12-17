@@ -9089,3 +9089,5 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      is on the card, and that the loop reaches the check while it waits (`wfe`: it was only ever woken by F10
      before, so whether something else wakes it is to be seen). `psmac_recovery.c` has a restart of its own
      (`reset_poll`) that was left alone.
+   - *Update, 17 December 2026:* the owner ran this branch with the Lisa Mini Pi launcher on a Pi 3B and reports that it
+     works. The individual checks above were not recorded.
