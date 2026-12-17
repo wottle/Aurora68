@@ -5,12 +5,15 @@
  * Backstory (13 December 2026). The Lisa's video is driven by a 256-byte state ROM (the "video state ROM",
  * VSROM): a 6-bit counter steps through it once every 16 dot clocks, which is 4 CPU cycles, and each byte
  * says whether the video address advances, where lines and the frame end, the syncs, the vertical retrace
- * interrupt, and in bit 7 one bit of the machine's serial number. Its layout is the board's: address bit
- * 0 zero counter (end of line), 1 vertical sync, 2 display (the address advances), 3 zero address (end of
- * frame), 4 composite sync, 5 interrupt request (low while the interrupt is asserted), 6 horizontal sync,
- * 7 serial number; the ROM's address is the counter with video address bits 8 and 14 on its top two
- * lines. That reading is MAME's (lisavideo.cpp, BSD-3-Clause), checked against the bits LisaFPGA's
- * re-creation decodes; this code is our own.
+ * interrupt, and in bit 7 one bit of the machine's serial number. Its layout is the board's: bit 0 zero
+ * counter (end of line), 1 vertical sync, 2 the address advances, 3 zero address (end of frame) while video
+ * address bit 7 is high, 4 composite sync, 5 the retrace interrupt when the address counts into bit 14, 6
+ * horizontal sync, 7 serial number; the ROM's address is the counter with video address bits 8 and 14 on its
+ * top two lines, and words are shown while bit 14 is low. That reading is MAME's (lisavideo.cpp,
+ * BSD-3-Clause), checked against the bits LisaFPGA's re-creation decodes; this code is our own.
+ * 16 December 2026: checked against a real VSROM (the LisaFPGA's, revision H) and LisaFPGA's counters:
+ * the frame end and the interrupt had been read without their address bits, and the serial number's two
+ * blocks were taken from the wrong pages (docs/28-lisa.md, section 62; tools/lisa/videotest.c).
  *
  * The model unrolls the ROM into one frame of states, as the hardware runs it, so that the CPU's cycle
  * count gives the state: the interrupt's edges, the serial-number bit the MMU registers return, and the
@@ -40,8 +43,10 @@
  * pages; bit 15 of each read is bit 7 of the VSROM. MAME's older Lisa code notes the CPU timing is not a bare
  * 68000's here (video collisions), and Musashi does not time the reads inside one MOVEM, so the model
  * does not sample by cycle: it serves the bits as a stream, counted from the interrupt's edge, block 0
- * for reads 0-55 and block 1 for 56-111 (then again). Without a VSROM the blocks hold a made-up serial
- * number with a valid checksum (lisaVideoSetSerial). */
+ * for reads 0-55 and block 1 for 56-111 (then again). With a VSROM, block 0 is the page the address is on
+ * at the interrupt's edge and block 1 the page some 875 states later, at the next frame's top (the read's
+ * own timing; lisa_video.c). Without a VSROM the blocks hold a made-up serial number with a valid checksum
+ * (lisaVideoSetSerial). */
 #define LISA_SERIAL_BITS    56
 
 struct LisaVideo {

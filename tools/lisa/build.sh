@@ -13,6 +13,7 @@
 # 15 December 2026: and serialtest, Serial B's FujiNet and M: images.
 # 15 December 2026: and colourtest, the colour plane.
 # 15 December 2026: and n68run, Riptide's LisaTCP.n68 on the board's 68000 for Riptide's LisaTCP tests.
+# 16 December 2026: and videotest, the video state ROM's frame and serial number (lisa_video.h).
 # Then: BUILD_DIR/lisarun --hi 341-0175-H --lo 341-0176-H --io 341-0290-B --seconds 60 --screen out.pbm
 set -e
 top=$(cd "$(dirname "$0")/../.." && pwd)
@@ -37,6 +38,8 @@ $cc -o lisarun lisarun.o lisascript.o lisa_board.o lisa_mmu.o lisa_via.o lisa_co
     lisa_scc.o m68kcpu.o m68kops.o m68kdasm.o
 $cc $flags -Wall -Wextra -Werror -o sonytest "$top/tools/lisa/sonytest.c" lisa_sony.o
 $cc $flags -Wall -Wextra -Werror -o datetest "$top/tools/lisa/datetest.c" lisa_date.o
+# 16 December 2026: the video state ROM against a real one (videotest [VSROM])
+$cc $flags -Wall -Wextra -Werror -o videotest "$top/tools/lisa/videotest.c" lisa_video.o
 # the ProFile's own pace (lisaProfileMechanism)
 $cc $flags -Wall -Wextra -Werror -o profiletest "$top/tools/lisa/profiletest.c" lisa_profile.o
 # the script mode's blink rule (scripttest); it links the whole board, since lisascript.c drives one

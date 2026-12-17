@@ -6,14 +6,23 @@
 
 #include <string.h>
 
+/* The frame as the CPU board's counters run it (checked against LisaFPGA's CPU_board.sv and a real VSROM,
+ * docs/28-lisa.md, section 62): a 6-bit state counter and a 15-bit video word address counter, both from 0.
+ * Each state the ROM's byte at {address bit 14, address bit 8, counter} is latched and acts in that state:
+ * bit 2 high lets the address count once, bit 0 clears the counter (the line ends), bit 3 clears the address
+ * (the frame ends) but only while address bit 7 is high, bits 1, 4 and 6 are the syncs (low active). Words
+ * are shown while address bit 14 is low; when the address counts into bit 14 with bit 5 high the retrace
+ * interrupt is latched, from the next state on. Bit 7 is the serial number, read unlatched. */
 static int fromRom(struct LisaVideo *video, const uint8_t *vsrom)
 {
-    uint32_t counter = 0, address = 0, n = 0, x = 0, y = 0;
+    uint32_t counter = 0, address = 0, n = 0, vint = 0, words = 0, lines = 0;
     uint32_t max_x = 0, max_y = 0;
 
     for (;;) {
-        uint8_t v = vsrom[counter | ((address & 0x100) ? 0x40 : 0) | ((address & 0x4000) ? 0x80 : 0)];
-        uint32_t s = address & LISA_VS_ADDRESS;
+        uint32_t page = ((address >> 8) & 1) | ((address >> 13) & 2);
+        uint8_t v = vsrom[counter | page << 6];
+        uint32_t s = (address & LISA_VS_ADDRESS) | page << LISA_VS_PAGE_SHIFT;
+        uint32_t next = address + ((v & 0x04) ? 1 : 0);
 
         if (n >= LISA_VIDEO_MAX_STATES) {
             return -1;
@@ -27,36 +36,36 @@ static int fromRom(struct LisaVideo *video, const uint8_t *vsrom)
         if (v & 0x10) {
             s |= LISA_VS_CSYNC;
         }
-        if (v & 0x04) {
+        if ((v & 0x04) && !(address & 0x4000)) {
             s |= LISA_VS_DISPLAY;
-            if (x + 16 > max_x && (v & 0x02)) {
-                max_x = x + 16;
-            }
-            if (y + 1 > max_y && (v & 0x02)) {
-                max_y = y + 1;
-            }
+            words++;
         }
-        if (!(v & 0x20)) {
+        if (vint) {
             s |= LISA_VS_VINT;
         }
+        vint = (v & 0x20) && (next & 0x4000) && !(address & 0x4000);
         if (v & 0x80) {
             s |= LISA_VS_SERIAL;
         }
-        s |= (uint32_t)(((address & 0x100) ? 1 : 0) | ((address & 0x4000) ? 2 : 0)) << LISA_VS_PAGE_SHIFT;
         video->state[n++] = s;
-        if (v & 0x04) {
-            address++;
-        }
-        if (v & 0x08) {
+        if ((v & 0x08) && (address & 0x80)) {
             break;
         }
+        address = next;
         if (v & 0x01) {
+            /* the picture: the widest lines; the last line's few words past the 32 KiB page are not in it */
+            if (words * 16 > max_x) {
+                max_x = words * 16;
+                lines = 0;
+            }
+            if (words * 16 == max_x) {
+                lines++;
+                max_y = lines;
+            }
             counter = 0;
-            x = 0;
-            y++;
+            words = 0;
         } else {
             counter = (counter + 1) & 0x3f;
-            x += 16;
         }
     }
     video->count = n;
@@ -120,35 +129,34 @@ static int validBlock(const uint8_t *bits)
     return runs == 1;
 }
 
-/* the VSROM's serial number: the first two pages, in frame order from the interrupt, whose first 56 bit 7s
- * form a block. Not yet checked against a real VSROM (docs/28-lisa.md). */
+/* The VSROM's serial number, as Lisa OS's SERNUM and the boot ROM read it: they wait for the retrace
+ * interrupt, read one block of 56 states at once (7 x 8 reads, a line's worth of states, while the screen is
+ * blank), wait about 1720 cycles and read the second block, which then falls on the first lines of the next
+ * frame: some 860 to 890 states after the interrupt's edge. Each block is the bit 7s of the VSROM page the
+ * address is on then (page 2 or 3, then page 0 or 1; the board shows the same bits on the two pages of each
+ * pair). A VSROM whose two blocks are not each a valid loop keeps the made-up number. */
+#define LISA_SERIAL_SECOND  875     /* states from the interrupt's edge to the second block's reads */
+
 static int serialFromRom(struct LisaVideo *video, const uint8_t *vsrom)
 {
-    int order[4], found = 0, k, b;
-    uint32_t i;
+    uint32_t at[2], i;
+    int b;
 
-    for (i = 0; i < video->count && found < 4; i++) {
-        uint32_t st = video->state[(video->vint_start + i) % video->count];
-        int page = (int)((st & LISA_VS_PAGE) >> LISA_VS_PAGE_SHIFT), seen = 0;
-
-        for (k = 0; k < found; k++) {
-            seen |= order[k] == page;
-        }
-        if (!seen) {
-            order[found++] = page;
-        }
-    }
-    for (k = 0, b = 0; k < found && b < 2; k++) {
+    at[0] = video->vint_start % video->count;
+    at[1] = (video->vint_start + LISA_SERIAL_SECOND) % video->count;
+    for (b = 0; b < 2; b++) {
         uint8_t bits[LISA_SERIAL_BITS];
+        int page = (int)((video->state[at[b]] & LISA_VS_PAGE) >> LISA_VS_PAGE_SHIFT);
 
         for (i = 0; i < LISA_SERIAL_BITS; i++) {
-            bits[i] = (vsrom[order[k] * 64 + i] >> 7) & 1;
+            bits[i] = (vsrom[page * 64 + i] >> 7) & 1;
         }
-        if (validBlock(bits)) {
-            memcpy(video->serial[b++], bits, sizeof(bits));
+        if (!validBlock(bits)) {
+            return -1;
         }
+        memcpy(video->serial[b], bits, sizeof(bits));
     }
-    return b == 2 ? 0 : -1;
+    return 0;
 }
 
 static void putNibble(uint8_t *bits, int *at, unsigned n)
