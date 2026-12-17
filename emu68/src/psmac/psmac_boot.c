@@ -76,12 +76,54 @@ static int console_up;
 static struct { uint64_t at; char text[88]; } early[EARLY_MAX];
 static int nearly;
 
+
+#ifdef PSMAC_PI4_LED
+/* A debugging aid for a Pi 4 with no serial cable and a screen the kernel has not reached yet (17 December 2026):
+   the green ACT LED (GPIO 42) blinks the number of the boot step just marked, then pauses a second, so that how far
+   the kernel got can be counted from across the room. A fast steady flicker means it stopped on a fatal exception.
+   Only built with -DPSMAC_PI4_LED=ON: on a Pi 3 the registers below are not there. Before the MMU is set up the
+   GPIO registers are at their physical address; psmac_boot_peripherals() moves to the kernel-space window. */
+static volatile uint32_t *led_gpio = (volatile uint32_t *)0xfe200000ull;
+static int led_stage;
+static inline void led_w(unsigned off, uint32_t v) { led_gpio[off / 4] = __builtin_bswap32(v); }
+static inline uint32_t led_r(unsigned off) { return __builtin_bswap32(led_gpio[off / 4]); }
+static void led_wait_ms(uint32_t ms)
+{
+    uint64_t frq = gt_frq(), t0 = gt_now();
+    if (frq == 0) { for (volatile uint32_t i = 0; i < ms * 20000u; i++) ; return; }
+    while ((gt_now() - t0) < frq / 1000u * ms) ;
+}
+static void led_set(int on)
+{
+    uint32_t sel = led_r(0x10);                         /* GPFSEL4: GPIO 42 is bits 6-8 */
+    if ((sel & (7u << 6)) != (1u << 6)) led_w(0x10, (sel & ~(7u << 6)) | (1u << 6));
+    led_w(on ? 0x20 : 0x2c, 1u << 10);                  /* GPSET1 / GPCLR1, bit 10 = GPIO 42 */
+}
+void psmac_led_peripherals(void) { led_gpio = (volatile uint32_t *)(PSMAC_PERIPH_HI + 0x200000ull); }
+static void led_stage_blink(void)
+{
+    int n = ++led_stage;
+    if (n > 12) return;
+    for (int i = 0; i < n; i++) { led_set(1); led_wait_ms(150); led_set(0); led_wait_ms(150); }
+    led_wait_ms(1000);
+}
+void psmac_led_fatal(void)
+{
+    for (;;) { led_set(1); led_wait_ms(40); led_set(0); led_wait_ms(40); }
+}
+#else
+static inline void led_stage_blink(void) {}
+#endif
+
 /* first thing in boot() (start.c) */
 void psmac_boot_entry(void) { gt_entry = gt_now(); }
 
 /* once the peripherals are mapped (start.c, after platform_init): tie the two timers together */
 void psmac_boot_peripherals(void)
 {
+#ifdef PSMAC_PI4_LED
+    { extern void psmac_led_peripherals(void); psmac_led_peripherals(); }
+#endif
     uint32_t hi = rd32le(SYSTIMER_CHI), lo = rd32le(SYSTIMER_CLO);
     if (hi != rd32le(SYSTIMER_CHI)) { hi = rd32le(SYSTIMER_CHI); lo = rd32le(SYSTIMER_CLO); }
     uint64_t gt = gt_now(), st = (uint64_t)hi << 32 | lo;
@@ -117,6 +159,7 @@ static void mark_at(uint64_t gt, const char *fmt, va_list ap)
 void psmac_boot_mark(const char *fmt, ...)
 {
     va_list ap; va_start(ap, fmt); mark_at(gt_now(), fmt, ap); va_end(ap);
+    led_stage_blink();
 }
 
 /* the console is up (start.c, after setup_serial): what was marked before it, then a word on t */

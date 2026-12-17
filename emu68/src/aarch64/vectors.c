@@ -2463,6 +2463,9 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
                                                         2*i+1, SYSGetValueFromReg(2*i+1, ctx));
         }
         
+#ifdef PSMAC_PI4_LED
+        { extern void psmac_led_fatal(void); psmac_led_fatal(); }
+#endif
         while(1) { __asm__ volatile("wfe"); };
     }
 }
