@@ -486,6 +486,12 @@ mode is of `mem`):
 | `$FCE0EC` | the shape of a pixel: 1 the Lisa's, half as tall again as wide; 0 square | the screen's place, in units of 32 KB from the start of memory |
 | `$FCE0EE` | 1 while the larger screen is shown | 1 to show it, 0 to go back |
 
+On the owner's LisaFPGA board (its fork, "Native 1440x720" in the board's settings menu) the same four
+words are there, and two more say that they are, while a screen is on offer: `$FCF8E8` reads `$4C46`
+('LF') and `$FCF8EA` `$4453` ('DS'). The board must not answer the probe, since Aurora68's own tools
+take that answer to mean the information call is there, and on the board it is an illegal instruction.
+`lisarun --fpga-desktop` is that board on a PC (docs/28-lisa.md, section 41.8).
+
 The screen is one bit a pixel, rows from the top, `width / 8` bytes a row, as a Lisa's. The machine
 offers only what start-up will take: a width that is a multiple of 16 from 736 to 2,048, a height from
 365 to 1,536, and 130,048 bytes at most. It goes back to the Lisa's own screen at reset and when the
@@ -495,7 +501,26 @@ boot ROM returns.
 
 `SOURCE/STARASM2`, one addition before line 235: a routine `A68DESK` that start-up can call. It runs
 the probe of section 7.1 (an instruction every 68000 has, which changes nothing; Aurora68 answers it),
-and only for the answer reads the first two words. Anywhere else it returns 0 and 0.
+and only for the answer reads the first two words. If the probe gets no answer it asks the owner's
+LisaFPGA board (17 December 2026): one long read of `$FCF8E8`, which a 68000 makes as two word reads,
+`$FCF8E8` and `$FCF8EA`, and only if they are `'LF'` and `'DS'` (`$4C46`, `$4453`) are the first two
+words read as after the probe. Anywhere else it returns 0 and 0. Those two addresses are, on a real Lisa
+and on a LisaFPGA without the larger screen, the bus error status register, which every address from
+`$F800` to `$FFFF` reads and which a read does not change; its high byte is not driven, so it cannot read
+as those four letters. The added lines are three and a label:
+
+```
+       cmp.l   #$41363821,d0
+       beq.s   deskask
+       move.l  $FCF8E8,d0      ;the LisaFPGA: 'LF' and 'DS' while it offers a screen
+       cmp.l   #$4C464453,d0
+       bne.s   deskdone
+deskask
+       move.w  $FCE0E8,d1      ;the width on offer
+```
+
+On Aurora68 the probe is answered and the branch goes straight to the two reads, as before; the
+signature is never read there.
 
 `SOURCE/STARTUP`, four additions, all in the routine that sets up free memory:
 
@@ -592,7 +617,10 @@ Both are fit in the sense of section 2: on a real Lisa the probe finds no Aurora
 of the new path, and the drivers' words say 720 by 364. The cost is the seven words and a few
 instructions. Nothing here gives a real Lisa a larger screen; that would take video hardware that shows
 one, and a way for it to say so that start-up could ask. The words in the drivers' data and the two
-patches would serve such hardware as they are, with its own question in place of `A68DESK`.
+patches would serve such hardware as they are, with its own question in place of `A68DESK`. The owner's
+LisaFPGA is the first such hardware, and its question is the signature of section 9.3, asked only after
+the probe has failed: on a real Lisa both fail, and the signature's read is of the bus error status
+register, which changes nothing.
 
 ### 9.7 What they do not do
 

@@ -3283,7 +3283,7 @@ therefore Aurora68's own, as the wide memory mode is: four words in I/O space, b
 
 The host makes the offer (`lisaSetDesktop`): `lisarun --desktop WxH[,tall]`, and on the Pi `lisa.screen=WxH[,tall]`
 in cmdline.txt. Without one the words read 0 and a write does nothing, and a Lisa with `--stock` has no
-such words at all. The larger screen is off at reset, and goes off by itself when the boot ROM is put
+such words at all (`--fpga-desktop`, the owner's LisaFPGA, is the exception: section 41.8). The larger screen is off at reset, and goes off by itself when the boot ROM is put
 back over low memory, so the ROM's own screens and Apple's own Lisa OS never see it. Switching on is
 refused if the screen named would not lie inside the Lisa's memory. The screen's place is counted in the
 Lisa's own first 2 MB whatever the wide mode does, which is where the kernel's free memory is.
@@ -3451,6 +3451,57 @@ was only met because the first try of the 128 MB disk was made at full speed.
 - The whole one-command build with `--desktop` for the 68020 or 68030, or from its first step.
 - A real Lisa has no such words: there the patched system reads no offer and stays at 720 by 364. That
   path is the one every run without `--desktop` on the command line took, but no real Lisa was at hand.
+
+### 41.8 The same screen on the owner's LisaFPGA, 17 December 2026
+
+The owner runs a LisaFPGA board behind a 1080p panel and asked for this desktop there, as a choice in
+the board's own settings menu ("Native 1440x720"). The board's side is the owner's fork of the LisaFPGA,
+specified apart from this repository; what Lisa OS needs of it is a contract, and this is it.
+
+**What the board must not do: answer the probe.** Aurora68's tools (the information tool, the
+Mandelbrot, Aurora68 Network) take `'A68!'` to mean that the information call `$71A6` is there, and on
+the board it is an illegal instruction that ends the program. So the board stays, to a program, a Lisa as
+Apple made it, and says that it has a larger screen another way.
+
+**The words.** In the CPU board's own I/O window, as on Aurora68 (41.1):
+
+| Address | Read | Written |
+|---|---|---|
+| `$FCE0E8` | the width on offer, 1,440; 0 for none | |
+| `$FCE0EA` | the height on offer, 720 | |
+| `$FCE0EC` | 1: the Lisa's tall pixels | the screen's place in 32 KB units (six bits for 2 MB), taken only while it is off |
+| `$FCE0EE` | 1 while the larger screen is shown | 1 shows it, if one is offered and place x 32 KB + 129,600 is within the RAM; 0 goes back |
+| `$FCF8E8` | `$4C46` ('LF'), only while a screen is offered | |
+| `$FCF8EA` | `$4453` ('DS'), only while a screen is offered | |
+
+A word is taken when its low byte is written. On a real Lisa and on a stock LisaFPGA `$E0E8`-`$E0EE` are
+aliases of the system control latch's segment bits, so the board takes them out of that decode; and every
+address from `$F800` to `$FFFF` is the read-only bus error status register, whose high byte nothing
+drives, so the signature cannot be met by chance and reading it changes nothing. The larger screen is off
+at reset, and off when the boot ROM comes back (a special-I/O cycle of the ROM in setup mode), after which
+the `$E800` latch's picture shows again. With the menu at the Lisa's own size the signature is absent and
+the board is what it was.
+
+**Lisa OS's side** is four lines in `A68DESK` (docs/30-lisa-patches.md, section 9.3): if the probe gets no
+answer, one long read of `$FCF8E8`; if it is `'LFDS'`, the offer is read from `$FCE0E8` and `$FCE0EA` as
+after the probe. Everything after that is unchanged. On Aurora68 the probe answers first and the signature
+is never read; on a real Lisa both fail.
+
+**On a PC**: `lisarun --fpga-desktop --desktop 1440x720,tall` is the board. It is `--stock` (no
+information call, no probe, a 68000 and 2 MB) with the four words, and the signature while `--desktop`
+offers a screen (`lisa_board.h`, `fpga_desktop`). Without `--fpga-desktop`, `--stock` has none of them,
+as before. `desktest` checks the signature there only with an offer, absent with plain `--stock` and
+on Aurora68, and the words' rules in that mode. There is no Pi option for it: the Pi has no `--stock`.
+
+What was run (17 December 2026, in `lisarun` on a PC; no board yet). `desktest` grew to 106 checks. The
+one command `build-lisa-os.sh --disk 10 --desktop 1440x720,tall --store --vsrom` (the board's VSROM, the
+Lisa Store build of the board's earlier image) built the kernel with the four lines and passed its own
+starts, which are Aurora68's (the probe's path). Its kernel holds them as assembled: `cmpi.l #'A68!',d0 /
+beq.s / move.l $FCF8E8,d0 / cmpi.l #'LFDS',d0 / bne.s`. The finished disk was then started three ways:
+with `--fpga-desktop --desktop 1440x720,tall` it came up at 1,440 by 720, its Disk window opened, and a
+sheet torn off LisaWrite's pad and one off LisaCalc's each opened with their menus across the bar; with
+plain `--stock` it came up at 720 by 364 and LisaCalc opened; on Aurora68 with `--desktop 1024x768` it
+came up at 1,024 by 768 as before. Not done: anything on the board itself, whose side is not built yet.
 
 ## 42. A whole collection in the software folder, 14 December 2026
 
