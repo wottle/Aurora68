@@ -1095,9 +1095,9 @@ int main(int argc, char **argv)
         lisaSetColour(&m, colour, sizeof(colour));
     }
     if (desk_w != 0 && !lisaSetDesktop(&m, desk_w, desk_h, desk_tall)) {
-        fprintf(stderr, "lisarun: --desktop %ux%u: the width is a multiple of 16 from 736 to 2048, the height 365 to "
-                "1536, the two no more than %u bytes of screen (1024x768 is 98304), and not with --stock (but with --fpga-desktop)\n",
-                desk_w, desk_h, LISA_DESKTOP_MAX_BYTES);
+        fprintf(stderr, "lisarun: --desktop %ux%u is not on offer: the width must be a multiple of 16 from 736 to 2048,\n"
+                "  the height 365 to 1536, and the screen at most %u bytes (1024x768 is 98304).\n"
+                "  Not with plain --stock: --fpga-desktop is the stock Lisa that has one (the LisaFPGA)\n", desk_w, desk_h, LISA_DESKTOP_MAX_BYTES);
         return 2;
     }
     if (ram_mb != LISA_RAM_MAX >> 20) {

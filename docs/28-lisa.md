@@ -3476,13 +3476,14 @@ Apple made it, and says that it has a larger screen another way.
 
 A word is taken when its low byte is written. On a real Lisa and on a stock LisaFPGA `$E0E8`-`$E0EE` are
 aliases of the system control latch's segment bits, so the board takes them out of that decode; and every
-address from `$F800` to `$FFFF` is the read-only bus error status register, whose high byte nothing
-drives, so the signature cannot be met by chance and reading it changes nothing. The larger screen is off
+address from `$F800` to `$FFFF` is the read-only bus error status register, which a read does not
+change. A false match would need two successive reads of it to give `$4C46` and then `$4453`, whose low
+bytes differ, so in practice it cannot happen. The larger screen is off
 at reset, and off when the boot ROM comes back (a special-I/O cycle of the ROM in setup mode), after which
 the `$E800` latch's picture shows again. With the menu at the Lisa's own size the signature is absent and
 the board is what it was.
 
-**Lisa OS's side** is four lines in `A68DESK` (docs/30-lisa-patches.md, section 9.3): if the probe gets no
+**Lisa OS's side** is three lines and a label in `A68DESK` (docs/30-lisa-patches.md, section 9.3): if the probe gets no
 answer, one long read of `$FCF8E8`; if it is `'LFDS'`, the offer is read from `$FCE0E8` and `$FCE0EA` as
 after the probe. Everything after that is unchanged. On Aurora68 the probe answers first and the signature
 is never read; on a real Lisa both fail.
@@ -3493,9 +3494,9 @@ offers a screen (`lisa_board.h`, `fpga_desktop`). Without `--fpga-desktop`, `--s
 as before. `desktest` checks the signature there only with an offer, absent with plain `--stock` and
 on Aurora68, and the words' rules in that mode. There is no Pi option for it: the Pi has no `--stock`.
 
-What was run (17 December 2026, in `lisarun` on a PC; no board yet). `desktest` grew to 106 checks. The
+What was run (17 December 2026, in `lisarun` on a PC; no board yet). `desktest` grew to 114 checks (with a no-offer switch-on, the segment bits left alone, and a 1 MB board refusing a place past its RAM). The
 one command `build-lisa-os.sh --disk 10 --desktop 1440x720,tall --store --vsrom` (the board's VSROM, the
-Lisa Store build of the board's earlier image) built the kernel with the four lines and passed its own
+Lisa Store build of the board's earlier image) built the kernel with the three lines and passed its own
 starts, which are Aurora68's (the probe's path). Its kernel holds them as assembled: `cmpi.l #'A68!',d0 /
 beq.s / move.l $FCF8E8,d0 / cmpi.l #'LFDS',d0 / bne.s`. The finished disk was then started three ways:
 with `--fpga-desktop --desktop 1440x720,tall` it came up at 1,440 by 720, its Disk window opened, and a

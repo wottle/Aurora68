@@ -198,6 +198,10 @@ int main(void)
     check("fpga, no offer: no signature", m68k_read_memory_16(WORD_SIGN1) == 0x4c46, 0);
     check("fpga, no offer: no second half", m68k_read_memory_16(WORD_SIGN2) == 0x4453, 0);
     check("fpga, no offer: the width", m68k_read_memory_16(WORD_WIDTH), 0);
+    m68k_write_memory_16(WORD_PLACE, 40);
+    m68k_write_memory_16(WORD_ON, 1);
+    check("fpga, no offer: switching on does nothing", m68k_read_memory_16(WORD_ON), 0);
+    check("fpga, no offer: still off", m.video.big_on, 0);
     check("fpga: 1440 by 720, tall", lisaSetDesktop(&m, 1440, 720, 1), 1);
     check("fpga: the signature", m68k_read_memory_16(WORD_SIGN1), 0x4c46);
     check("fpga: its second half", m68k_read_memory_16(WORD_SIGN2), 0x4453);
@@ -229,6 +233,34 @@ int main(void)
     check("fpga: a reset switches it off", m.video.big_on, 0);
     ioSpace(&m);
     check("fpga: the signature outlasts a reset", m68k_read_memory_16(WORD_SIGN1), 0x4c46);
+    /* the four words are not the system control latch's SEG1/SEG2 (on a Lisa $E0E8-$E0EE alias those bits) */
+    for (unsigned bits = 0; bits < 4; bits++) {
+        char text[64];
+
+        m.mmu.seg_bits = (uint8_t)bits;
+        for (uint32_t a = WORD_WIDTH; a <= WORD_ON; a += 2) {
+            (void)m68k_read_memory_16(a);
+        }
+        m68k_write_memory_16(WORD_PLACE, 12);
+        m68k_write_memory_16(WORD_ON, 0);
+        snprintf(text, sizeof(text), "fpga: SEG1/SEG2 = %u kept", bits);
+        check(text, m.mmu.seg_bits, bits);
+    }
+    m.mmu.seg_bits = 0;
+
+    /* a board with less RAM (RAM_SEL): the place must fit what there is. 1 MB: page 28 ends at 1,047,104,
+       page 29 at 1,079,872 */
+    m.ram_size = 1024 * 1024;
+    m68k_write_memory_16(WORD_ON, 0);
+    m68k_write_memory_16(WORD_PLACE, 29);
+    m68k_write_memory_16(WORD_ON, 1);
+    check("fpga, 1 MB: a place past the RAM is refused", m68k_read_memory_16(WORD_ON), 0);
+    m68k_write_memory_16(WORD_PLACE, 28);
+    m68k_write_memory_16(WORD_ON, 1);
+    check("fpga, 1 MB: the last place that fits", m68k_read_memory_16(WORD_ON), 1);
+    m68k_write_memory_16(WORD_ON, 0);
+    m.ram_size = LISA_RAM_MAX;
+
     check("fpga: the offer withdrawn", lisaSetDesktop(&m, 0, 0, 0), 1);
     check("fpga, withdrawn: no signature", m68k_read_memory_16(WORD_SIGN1) == 0x4c46, 0);
     check("fpga, withdrawn: no second half", m68k_read_memory_16(WORD_SIGN2) == 0x4453, 0);

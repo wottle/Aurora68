@@ -506,8 +506,9 @@ LisaFPGA board (17 December 2026): one long read of `$FCF8E8`, which a 68000 mak
 `$FCF8E8` and `$FCF8EA`, and only if they are `'LF'` and `'DS'` (`$4C46`, `$4453`) are the first two
 words read as after the probe. Anywhere else it returns 0 and 0. Those two addresses are, on a real Lisa
 and on a LisaFPGA without the larger screen, the bus error status register, which every address from
-`$F800` to `$FFFF` reads and which a read does not change; its high byte is not driven, so it cannot read
-as those four letters. The added lines are three and a label:
+`$F800` to `$FFFF` reads and which a read does not change. A false match would need two successive reads
+of that register to give `$4C46` and then `$4453`; their low bytes differ, and the register's low byte is
+its status bits, so in practice it cannot happen. The added lines are three and a label:
 
 ```
        cmp.l   #$41363821,d0
