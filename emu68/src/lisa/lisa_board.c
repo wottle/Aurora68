@@ -178,7 +178,7 @@ static uint16_t statusRegister(struct LisaMachine *m)
 {
     uint64_t t = now(m);
     uint32_t s = lisaVideoStateAt(&m->video, t);
-    uint32_t word = lisaVideoBase(&m->video) + (s & LISA_VS_ADDRESS) * 2;
+    uint32_t word = lisaVideoBase(&m->video) + (s & 0x3fff) * 2;    /* VA1-14: the counter's low 14 bits */
     uint16_t pixels = 0;
 
     if (word + 1 < m->ram_size) {

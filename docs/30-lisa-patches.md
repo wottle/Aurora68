@@ -323,9 +323,10 @@ the applications (`--software off`) and install them on the real Lisa from their
 On 16 December 2026 a real VSROM was used for the first time: the LisaFPGA's (its `VSROM_H.mem`, one hex
 byte a line, written out as the 256-byte file the option takes). The first try stopped in the Workshop's
 installation, because the board's model of that ROM was wrong: the boot ROM's serial-number check failed.
-With the model fixed (docs/28-lisa.md, section 62) the ROM gives serial number 001-06834, and the whole
+With the model fixed (docs/28-lisa.md, section 62) the ROM gives the board's serial number, and the whole
 build ran as that Lisa (section 62 has the run). The ROM is Apple's and is not in the repository;
-`tools/lisa/videotest.c` checks it when given the file.
+`tools/lisa/videotest.c` checks it when given the file. A ROM that gives no serial number now stops
+the build before its first step, and the build names the number it ties the applications to.
 
 ### 7.4 Getting the image there
 

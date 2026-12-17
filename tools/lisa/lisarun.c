@@ -836,6 +836,7 @@ int main(int argc, char **argv)
     uint64_t eject_seen = 0;
     uint8_t *disk = 0;
     const char *hi_path = 0, *lo_path = 0, *io_path = 0, *vs_path = 0, *screen = "lisa-screen.pbm";
+    int vs_from_env = 0;
     const char *prom_path = 0, *floppy_paths[8];
     double seconds = 5, speed = 1, every = 0, insert_at = 0;
     uint64_t next_shot = 0;
@@ -1029,6 +1030,7 @@ int main(int argc, char **argv)
 
         if (given && given[0]) {    /* build-lisa-os.sh --vsrom: every run of a build is the same Lisa */
             vs_path = given;
+            vs_from_env = 1;
             fprintf(stderr, "lisarun: the video state ROM, and with it the serial number, from LISA_VSROM\n");
         }
     }
@@ -1053,6 +1055,25 @@ int main(int argc, char **argv)
         return 1;
     }
     lisaInit(&m, ram, rom, io_path ? io : 0, vs_path ? vs : 0);
+    /* 16 December 2026: a VSROM that gives no serial number leaves the made-up one, and whatever Apple's
+     * protection ties would be tied to that and not to the ROM's Lisa: said loudly, and fatal for a build's
+     * runs (LISA_VSROM) */
+    if (vs_path) {
+        long sn = lisaVideoSerialNumber(&m.video);
+
+        if (!m.video.serial_from_rom) {
+            fprintf(stderr, "lisarun: WARNING: the video state ROM %s gives no serial number (its frame or its"
+                    " serial blocks are not a VSROM's); this Lisa has the made-up number %03ld-%05ld\n", vs_path,
+                    sn / 100000, sn % 100000);
+            if (vs_from_env) {
+                fprintf(stderr, "lisarun: a build as that Lisa (LISA_VSROM) cannot go on\n");
+                return 2;
+            }
+        } else {
+            fprintf(stderr, "lisarun: the serial number from the video state ROM: %03ld-%05ld (Lisa OS's %ld)\n",
+                    sn / 100000, sn % 100000, (sn / 100000) << 16 | (sn % 100000));
+        }
+    }
     m.fdc.drive.one_side = (uint8_t)drive_400k;
     m.stock = (uint8_t)stock;
     /* 15 December 2026: the colour plane (lisa_board.h, LISA_CALL_COLOUR), offered unless --stock; the script's

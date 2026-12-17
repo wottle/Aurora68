@@ -481,6 +481,19 @@ if [ -n "$vsrom" ]; then
     export LISA_VSROM
     vsline=" vsrom:$(cksum < "$LISA_VSROM" | awk '{print $1}')"
     echo "build-lisa-os: every step runs as the Lisa whose video state ROM is $vsrom"
+    # 16 December 2026: the ROM must give a serial number, or the applications would be tied to the made-up
+    # one; lisarun says which, and refuses a LISA_VSROM without one
+    vsrom_rom() { found=$(ls "$roms" 2> /dev/null | grep -i -E "$1" | sort | tail -1); [ -n "$found" ] && echo "$roms/$found"; }
+    sh "$top/tools/lisa/build.sh" "$top/build/lisa" > "$out/vsrom-check.log" 2>&1 || true
+    vsnumber=$("$top/build/lisa/lisarun" --hi "$(vsrom_rom '341-?0175')" --lo "$(vsrom_rom '341-?0176')" \
+        --seconds 0.01 --screen /dev/null 2>&1 | sed -n 's/^lisarun: the serial number from the video state ROM: \([0-9-]*\) .*/\1/p')
+    rm -f "$out/vsrom-check.log"
+    if [ -z "$vsnumber" ]; then
+        echo "build-lisa-os: --vsrom $vsrom gives no serial number: it is not a Lisa's video state ROM, or not read" >&2
+        echo "  as one (lisarun --vsrom FILE says more). The applications would be tied to a made-up number; stopping." >&2
+        exit 2
+    fi
+    echo "build-lisa-os: that Lisa's serial number is $vsnumber"
     if [ "$cpu" != 68000 ] || [ "$ram" != 2 ]; then
         echo "build-lisa-os: note: a system built for --cpu $cpu --ram $ram does not start on a real Lisa"
     fi
@@ -789,8 +802,13 @@ echo "  $cpu with $ram MB, and reached its desktop (the screen: $out/start/boot-
 [ -z "$a68tools" ] || echo "  Aurora68's tools are in the disk's window: $(cut -f 3 "$a68tools" | tr '\n' ',' | sed 's/,$//; s/,/, /g')."
 if [ -n "$softnames" ]; then
     echo "  The applications on it, copied by the Office System from their disks: $softnames."
-    echo "  Apple's own are tied by Apple's protection to this Lisa's serial number, which is the Pi's too as long"
-    echo "  as the card gives the Lisa no video state ROM of its own. The disks as the Lisa left them are in"
+    if [ -n "$vsrom" ]; then
+        echo "  Apple's own are tied by Apple's protection to the serial number of the Lisa whose video state ROM is"
+        echo "  $vsrom: $vsnumber. They open on that Lisa and on no other. The disks as the Lisa left them are in"
+    else
+        echo "  Apple's own are tied by Apple's protection to this Lisa's serial number, which is the Pi's too as long"
+        echo "  as the card gives the Lisa no video state ROM of its own. The disks as the Lisa left them are in"
+    fi
     echo "  $out/software/disks; the files in $software were not written."
 fi
 if [ -n "$softleft" ]; then

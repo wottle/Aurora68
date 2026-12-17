@@ -48,6 +48,7 @@
  * own timing; lisa_video.c). Without a VSROM the blocks hold a made-up serial number with a valid checksum
  * (lisaVideoSetSerial). */
 #define LISA_SERIAL_BITS    56
+#define LISA_SERIAL_SECOND  875     /* with a VSROM: states from the interrupt's edge to the second block's reads */
 
 struct LisaVideo {
     uint32_t state[LISA_VIDEO_MAX_STATES];
@@ -81,6 +82,10 @@ static inline uint32_t lisaVideoStateAt(const struct LisaVideo *video, uint64_t 
 /* move to `cycle`: latches the interrupt if its edge passed; returns 1 if it did */
 int lisaVideoAdvance(struct LisaVideo *video, uint64_t cycle);
 void lisaVideoMask(struct LisaVideo *video, int masked);     /* $E018 (1) and $E01A (0) */
+/* the serial number the two blocks hold, as Lisa OS's SERNUM decodes them: the three digits and the five
+ * as one decimal number (SERNUM itself returns the three in the high word, the five in the low one); -1 if
+ * the sync or the checksum fails */
+long lisaVideoSerialNumber(const struct LisaVideo *video);
 /* the serial-number bit an MMU register read returns (counts the read) */
 int lisaVideoSerialRead(struct LisaVideo *video);
 /* a made-up serial number: 20 decimal digits, as the boot ROM decodes them (12 in block 0, 8 in block 1);

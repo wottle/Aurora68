@@ -43,6 +43,11 @@ static int fromRom(struct LisaVideo *video, const uint8_t *vsrom)
         if (vint) {
             s |= LISA_VS_VINT;
         }
+        /* An approximation of the board: it re-latches bit 5 every state and asserts _VSIR while that bit and
+         * address bit 14 are both high, and the CPU board holds _VTIR from the first such moment until the mask
+         * is set. Only that first edge matters to the CPU, so the model marks the state after it and
+         * lisaVideoInit holds the request from there to the frame's end; a ROM that dropped and raised it
+         * again within a frame would not be followed. */
         vint = (v & 0x20) && (next & 0x4000) && !(address & 0x4000);
         if (v & 0x80) {
             s |= LISA_VS_SERIAL;
@@ -135,8 +140,6 @@ static int validBlock(const uint8_t *bits)
  * frame: some 860 to 890 states after the interrupt's edge. Each block is the bit 7s of the VSROM page the
  * address is on then (page 2 or 3, then page 0 or 1; the board shows the same bits on the two pages of each
  * pair). A VSROM whose two blocks are not each a valid loop keeps the made-up number. */
-#define LISA_SERIAL_SECOND  875     /* states from the interrupt's edge to the second block's reads */
-
 static int serialFromRom(struct LisaVideo *video, const uint8_t *vsrom)
 {
     uint32_t at[2], i;
@@ -202,6 +205,57 @@ void lisaVideoSetSerial(struct LisaVideo *video, const uint8_t digits[20])
         }
     }
     video->serial_from_rom = 0;
+}
+
+long lisaVideoSerialNumber(const struct LisaVideo *video)
+{
+    /* as Lisa OS's SERNUM decodes the blocks: in each, after a 0 bit and the 8 ones of the sync, 12 nibbles;
+     * nibbles 20-22 (of the 24) are the decimal sum of 0-19 and 23 */
+    uint8_t nib[24];
+    unsigned sum = 0;
+    int b, i, k, n = 0;
+    long first = 0, rest = 0;
+
+    for (b = 0; b < 2; b++) {
+        const uint8_t *bits = video->serial[b];
+        int at = -1;
+
+        for (i = 0; i < LISA_SERIAL_BITS && at < 0; i++) {
+            if (!bits[i]) {
+                for (k = 1; k <= 8 && bits[(i + k) % LISA_SERIAL_BITS]; k++) {
+                }
+                if (k > 8) {
+                    at = (i + 9) % LISA_SERIAL_BITS;
+                }
+            }
+        }
+        if (at < 0) {
+            return -1;
+        }
+        for (k = 0; k < 12; k++) {
+            unsigned v = 0;
+            int j;
+
+            for (j = 0; j < 4; j++) {
+                v = v << 1 | bits[(at + 4 * k + j) % LISA_SERIAL_BITS];
+            }
+            nib[n++] = (uint8_t)v;
+        }
+    }
+    for (i = 0; i < 20; i++) {
+        sum += nib[i];
+    }
+    sum += nib[23];
+    if (sum != nib[20] * 100u + nib[21] * 10u + nib[22]) {
+        return -1;
+    }
+    for (i = 12; i < 15; i++) {
+        first = first * 10 + nib[i];
+    }
+    for (i = 15; i < 20; i++) {
+        rest = rest * 10 + nib[i];
+    }
+    return first * 100000 + rest;
 }
 
 int lisaVideoSerialRead(struct LisaVideo *video)

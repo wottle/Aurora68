@@ -60,4 +60,7 @@ $cc $flags -Wall -Wextra -Werror -o colourtest "$top/tools/lisa/colourtest.c" li
 # 15 December 2026: LisaTCP's native provider on the board's 68000 (Riptide's LisaTCP.n68, its tests)
 $cc $flags -Wall -Wextra -Werror -o n68run "$top/tools/lisa/n68run.c" lisa_board.o lisa_mmu.o \
     lisa_via.o lisa_cops.o lisa_date.o lisa_video.o lisa_fdc.o lisa_sony.o lisa_profile.o lisa_6504.o lisa_scc.o m68kcpu.o m68kops.o m68kdasm.o
+# 16 December 2026: the video state ROM's test, run here so that its result (or that it skipped the ROM) shows;
+# the ROM's half runs when LISA_VSROM names one
+./videotest
 echo "lisarun: $out/lisarun"

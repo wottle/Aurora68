@@ -5002,8 +5002,8 @@ takes `bset #2,d7` at $FE0BD4 and the error path at $FE139A: the serial number's
 
 The ROM's four pages (video address bits 14 and 8 select them) hold two different serial blocks: pages 0
 and 1 the same, pages 2 and 3 the same. Decoded as Lisa OS's `SERNUM` (LISA_OS/OS/source-SERNUM) does,
-page 2's block and then page 0's pass the checksum (nibbles 0-19 and 23 add to 51, the three checksum
-digits are 0 5 1); either alone twice, or page 0 first, do not. The old rule took "the first two pages
+page 2's block and then page 0's pass the checksum (nibbles 0-19 and 23 add up to the three checksum
+digits); either alone twice, or page 0 first, do not. The old rule took "the first two pages
 after the interrupt with a valid block": pages 2 and 3, the same block twice.
 
 `SERNUM` (and the boot ROM's copy of it) waits for the retrace interrupt, reads the first 56 bits at once,
@@ -5017,6 +5017,8 @@ model ended the frame at the first bit 3: 371 lines, where the board runs 379), 
 while address bit 14 is low (the old model counted the blanking lines in: 720 x 371). The interrupt is bit
 5 as the address counts into bit 14 (`_VSIR = ~(VSIR & VA_overflow)`, latched until the mask is set); the
 old reading (bit 5 low) happened to give the same state with this ROM, and is replaced by the board's.
+The status register's pixel bit reads the word at the video address's low 14 bits, as the board's VA1-14
+are (it had taken 15; the built-in frame never reaches bit 14, so nothing changes without a ROM).
 
 ### 62.2 The fix and its test
 
@@ -5027,11 +5029,21 @@ and the made-up number are the same bytes (`videotest` checks a hash of them).
 `tools/lisa/videotest.c` (built by `tools/lisa/build.sh`): `videotest [VSROM [SERIAL]]`, or the file
 `LISA_VSROM` names; without one the ROM's half is skipped. With the old code and the LisaFPGA's ROM it
 failed 5 of 11 (720 x 371, 371 lines, 16,651 words shown, the serial number failing its checksum); now all
-pass: 720 x 364, 379 lines of 56 states (21,224 states, 84,896 cycles), 45 words on each of 364 lines and
-4 after them (the board shows them too; they are past the 32 KiB page), the interrupt at state 20,388, 58.90
-times a second, and serial number **001-06834**, which `SERNUM` returns as 72,370 ($11AB2: 1 in the high
-word, 6,834 in the low). With it the boot ROM passes and shows its tests. The other board tests pass and
-the Pi kernel builds with no new warning.
+pass: 720 x 364, 379 lines of 56 states (21,224 states, 84,896 cycles: 60.00 times a second at the Lisa's
+5,093,760 Hz, `LISA_CPU_HZ`), 45 words on each of the first 364 lines and 4 after them (the board shows
+them too; they are past the 32 KiB page), the interrupt at state 20,388, the first serial block read on
+page 2 or 3 and the second on page 0 or 1, and a serial number that passes `SERNUM`'s sync and checksum
+(`SERNUM` returns the first three digits in the high word and the other five in the low one). A ROM of
+zeros, and the real one with its bit 7s cleared, give no serial number and the test says so. With the
+real ROM the boot ROM passes and shows its tests. The other board tests pass and the Pi kernel builds with
+no new warning. `tools/lisa/build.sh` runs `videotest` at its end, so its result, or that it skipped the
+ROM, shows with every build of the board.
+
+A ROM that gives no serial number leaves the made-up one, and Apple's protection would tie the
+applications to that. `lisarun` now says so in a WARNING line, and stops (exit 2) when the ROM came from
+`LISA_VSROM`, as in a build; `build-lisa-os.sh --vsrom` checks the ROM before its first step, stops if it
+gives no number, and otherwise names it, and at the end says the applications are tied to that ROM's Lisa
+(tried with 256 random bytes: the build stopped before its first step).
 
 ### 62.3 The build for the LisaFPGA
 
@@ -5039,9 +5051,8 @@ the Pi kernel builds with no new warning.
         --desktop 1024x768 --store --vsrom /work/lisa-home/fpga/VSROM_H.bin --fresh
 
 All seven steps finished, and the two `--desktop` steps after them; the boot check reached the desktop
-(583.7 s). 16 applications on the 10 MB ProFile; LabeList left out as before (its disk is tied to Lisa
-76,295; the build names this Lisa as 72,370, the number above). The protected tools (T2, T3, T4, T5, T10)
-carry 72,370. With `lisarun --stock --vsrom` (68000, 2 MB, none of Aurora68's additions) LisaWrite and
+(583.7 s). 16 applications on the 10 MB ProFile; LabeList left out as before (its disk is tied to another
+Lisa). The protected tools (T2, T3, T4, T5, T10) carry the ROM's number, as `SERNUM` returns it. With `lisarun --stock --vsrom` (68000, 2 MB, none of Aurora68's additions) LisaWrite and
 LisaCalc open; the same LisaCalc run without the ROM says "this copy of the LisaCalc tool is not licensed
 for use on this Lisa". LisaWrite is not protected, so it opens either way.
 
