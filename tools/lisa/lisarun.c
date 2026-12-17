@@ -65,6 +65,11 @@
  * has the Lisa's 720 by 364. The pictures lisarun writes are then of that size, a pixel of the Lisa's a pixel
  * of the picture; WxH,tall says that the pixels are the Lisa's shape, half as tall again as wide (which is how
  * a screen should then show them, and how fast the Lisa's drivers move the pointer down them).
+ * 17 December 2026, for the owner's "Native 1440x720" on the LisaFPGA board: --fpga-desktop is --stock (no
+ * information call, no probe, a 68000 and 2 MB) as the owner's LisaFPGA is with its larger screen on: the four
+ * words of --desktop and, while a screen is offered, the board's signature at $FCF8E8 ('LF') and $FCF8EA ('DS'),
+ * which a Lisa OS built for the larger screen asks after the probe has failed (lisa_board.h, fpga_desktop;
+ * docs/28-lisa.md, section 41.8). With --desktop 1440x720,tall it is the board at 1080p.
  * 15 December 2026, for the owner's SLIP to "a linux machine with serial interface": --serial-b pty gives
  * the Lisa's Serial B a pseudo-terminal (its name is printed; slattach or a test's peer opens it), and
  * --serial-b PATH a terminal device of the host's, such as a USB serial adapter. Bytes come in at the rate
@@ -855,7 +860,7 @@ int main(int argc, char **argv)
     uint64_t sb_busy = 0, sb_busy_ns = 0, sb_first = 0, sb_last = 0;    /* --fujinet: the time bytes waited for the Lisa */
     uint32_t sb_hash = 2166136261u;                     /* --fujinet: FNV-1a of the bytes put into its receiver */
     uint8_t *media = 0;
-    int seconds_given = 0, status = 0, native_on = 0, stock = 0;
+    int seconds_given = 0, status = 0, native_on = 0, stock = 0, fpga_desktop = 0;
     unsigned desk_w = 0, desk_h = 0;
     int desk_tall = 0;
 
@@ -974,6 +979,9 @@ int main(int argc, char **argv)
             log_on = 1;
         } else if (!strcmp(argv[i], "--stock")) {
             stock = 1;
+        } else if (!strcmp(argv[i], "--fpga-desktop")) {
+            stock = 1;
+            fpga_desktop = 1;
         } else if (!strcmp(argv[i], "--desktop") && i + 1 < argc) {
             const char *shape = strchr(argv[i + 1], ',');
 
@@ -1016,6 +1024,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "       [--fujinet] [--serialb fast|wire] (with --card: Serial B is the card's FujiNet; fast: as\n");
         fprintf(stderr, "       fast as the Lisa takes its bytes, wire (as --fujinet): at the rate the Lisa sets)\n");
         fprintf(stderr, "       [--speed X] [--ram-speed X|max] [--disk-speed X|max] [--drive-400k]\n");
+        fprintf(stderr, "       [--stock | --fpga-desktop] [--desktop WxH[,tall]] (--fpga-desktop: --stock as the\n");
+        fprintf(stderr, "       owner's LisaFPGA with its larger screen: no probe, its signature and four words)\n");
         return 2;
     }
     for (i = 0; i < 8192; i++) {
@@ -1076,6 +1086,7 @@ int main(int argc, char **argv)
     }
     m.fdc.drive.one_side = (uint8_t)drive_400k;
     m.stock = (uint8_t)stock;
+    m.fpga_desktop = (uint8_t)fpga_desktop;
     /* 15 December 2026: the colour plane (lisa_board.h, LISA_CALL_COLOUR), offered unless --stock; the script's
      * cshot shows it */
     if (!stock) {
@@ -1085,7 +1096,7 @@ int main(int argc, char **argv)
     }
     if (desk_w != 0 && !lisaSetDesktop(&m, desk_w, desk_h, desk_tall)) {
         fprintf(stderr, "lisarun: --desktop %ux%u: the width is a multiple of 16 from 736 to 2048, the height 365 to "
-                "1536, the two no more than %u bytes of screen (1024x768 is 98304), and not with --stock\n",
+                "1536, the two no more than %u bytes of screen (1024x768 is 98304), and not with --stock (but with --fpga-desktop)\n",
                 desk_w, desk_h, LISA_DESKTOP_MAX_BYTES);
         return 2;
     }

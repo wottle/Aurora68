@@ -28,6 +28,8 @@ void m68k_write_memory_16(unsigned int address, unsigned int value);
 #define WORD_HEIGHT 0xfce0eau
 #define WORD_PLACE 0xfce0ecu
 #define WORD_ON 0xfce0eeu
+#define WORD_SIGN1 0xfcf8e8u    /* the LisaFPGA's signature, 'LF' */
+#define WORD_SIGN2 0xfcf8eau    /* and 'DS' */
 
 static int failures;
 static int checks;
@@ -187,6 +189,59 @@ int main(void)
     m68k_write_memory_16(WORD_ON, 1);
     check("stock: nothing to switch on", m.video.big_on, 0);
     check("stock: no offer taken", lisaSetDesktop(&m, 1280, 800, 0), 0);
+    check("stock: no signature", m68k_read_memory_16(WORD_SIGN1) == 0x4c46, 0);
+
+    /* 17 December 2026: the LisaFPGA's larger screen (lisa_board.h, fpga_desktop): a stock Lisa with the four
+       words, and a signature at $F8E8 in place of the probe, there only while a screen is offered */
+    check("stock: the offer withdrawn", lisaSetDesktop(&m, 0, 0, 0), 1);
+    m.fpga_desktop = 1;
+    check("fpga, no offer: no signature", m68k_read_memory_16(WORD_SIGN1) == 0x4c46, 0);
+    check("fpga, no offer: no second half", m68k_read_memory_16(WORD_SIGN2) == 0x4453, 0);
+    check("fpga, no offer: the width", m68k_read_memory_16(WORD_WIDTH), 0);
+    check("fpga: 1440 by 720, tall", lisaSetDesktop(&m, 1440, 720, 1), 1);
+    check("fpga: the signature", m68k_read_memory_16(WORD_SIGN1), 0x4c46);
+    check("fpga: its second half", m68k_read_memory_16(WORD_SIGN2), 0x4453);
+    check("fpga: a byte of it", m68k_read_memory_8(WORD_SIGN1 + 1), 0x46);
+    check("fpga: beside it, the status register", m68k_read_memory_16(WORD_SIGN1 - 2) == 0x4c46, 0);
+    check("fpga: $F8EC is not the signature", m68k_read_memory_16(WORD_SIGN2 + 2) == 0x4453, 0);
+    check("fpga: the width", m68k_read_memory_16(WORD_WIDTH), 1440);
+    check("fpga: the height", m68k_read_memory_16(WORD_HEIGHT), 720);
+    check("fpga: tall", m68k_read_memory_16(WORD_PLACE), 1);
+    check("fpga: off until switched on", m68k_read_memory_16(WORD_ON), 0);
+    /* base * 32K + 129,600 must lie in the 2 MB: page 60 ends at 2,095,680, page 61 at 2,128,448 */
+    m68k_write_memory_16(WORD_PLACE, 61);
+    m68k_write_memory_16(WORD_ON, 1);
+    check("fpga: a screen past the RAM is not switched on", m68k_read_memory_16(WORD_ON), 0);
+    m68k_write_memory_16(WORD_PLACE, 60);
+    m68k_write_memory_16(WORD_ON, 1);
+    check("fpga: on", m68k_read_memory_16(WORD_ON), 1);
+    checkScreen("fpga: on", &m, 1440, 720, 60 * 32768, 1);
+    m68k_write_memory_16(WORD_PLACE, 12);
+    checkScreen("fpga: not moved while on", &m, 1440, 720, 60 * 32768, 1);
+    check("fpga: the signature while on", m68k_read_memory_16(WORD_SIGN1), 0x4c46);
+    m.mmu.setup = 1;
+    (void)m68k_read_memory_8(0x000008);
+    check("fpga: the ROM over low memory switches it off", m.video.big_on, 0);
+    ioSpace(&m);
+    m68k_write_memory_16(WORD_ON, 1);
+    check("fpga: on again", m68k_read_memory_16(WORD_ON), 1);
+    lisaReset(&m);
+    check("fpga: a reset switches it off", m.video.big_on, 0);
+    ioSpace(&m);
+    check("fpga: the signature outlasts a reset", m68k_read_memory_16(WORD_SIGN1), 0x4c46);
+    check("fpga: the offer withdrawn", lisaSetDesktop(&m, 0, 0, 0), 1);
+    check("fpga, withdrawn: no signature", m68k_read_memory_16(WORD_SIGN1) == 0x4c46, 0);
+    check("fpga, withdrawn: no second half", m68k_read_memory_16(WORD_SIGN2) == 0x4453, 0);
+
+    /* Aurora68 itself answers the probe and has no signature, offer or not */
+    m.fpga_desktop = 0;
+    m.stock = 0;
+    check("aurora68: 1024 by 768", lisaSetDesktop(&m, 1024, 768, 0), 1);
+    check("aurora68: no signature", m68k_read_memory_16(WORD_SIGN1) == 0x4c46, 0);
+    check("aurora68: no second half", m68k_read_memory_16(WORD_SIGN2) == 0x4453, 0);
+    m.fpga_desktop = 1;
+    check("aurora68 with fpga_desktop set: still no signature", m68k_read_memory_16(WORD_SIGN1) == 0x4c46, 0);
+    m.fpga_desktop = 0;
 
     if (failures) {
         printf("desktest: %d of %d checks FAILED\n", failures, checks);

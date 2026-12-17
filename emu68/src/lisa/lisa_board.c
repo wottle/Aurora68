@@ -356,7 +356,7 @@ static uint8_t ioRead8(struct LisaMachine *m, uint32_t a)
         lisaMmuControlAccess(&m->mmu, a);
         return lisaMmuSizeByte(&m->mmu);
     }
-    if (a >= 0xe0e8 && a < 0xe0f0 && !m->stock) {
+    if (a >= 0xe0e8 && a < 0xe0f0 && (!m->stock || m->fpga_desktop)) {
         return desktopRead(m, a);
     }
     if ((a & 0xfc00) == 0xe400 && m->ram_size > LISA_RAM_MAX) {
@@ -372,6 +372,10 @@ static uint8_t ioRead8(struct LisaMachine *m, uint32_t a)
     }
     if ((a & 0xf800) == 0xf800) {
         uint16_t w = statusRegister(m);
+
+        if (m->stock && m->fpga_desktop && m->video.big_width != 0 && (a & 0xfffc) == 0xf8e8) {
+            w = (a & 2) ? LISA_FPGA_SIGN2 : LISA_FPGA_SIGN1;    /* the LisaFPGA's signature, while it offers */
+        }
 
         return (a & 1) ? (uint8_t)w : (uint8_t)(w >> 8);
     }
@@ -413,7 +417,7 @@ static void ioWrite8(struct LisaMachine *m, uint32_t a, uint8_t v)
         lisaMmuSplitWrite(&m->mmu, a & 1, v);
     } else if (a >= 0xe0e6 && a < 0xe0e8 && m->ram_size > LISA_RAM_MAX) {
         lisaMmuSizeWrite(&m->mmu, a & 1, v);
-    } else if (a >= 0xe0e8 && a < 0xe0f0 && !m->stock) {
+    } else if (a >= 0xe0e8 && a < 0xe0f0 && (!m->stock || m->fpga_desktop)) {
         desktopWrite(m, a, v);
     } else if ((a & 0xfc00) == 0xe400 && m->ram_size > LISA_RAM_MAX) {
         lisaMmuHighWrite(&m->mmu, a - 0xe400, v);
@@ -2476,7 +2480,7 @@ int lisaSetDesktop(struct LisaMachine *m, unsigned width, unsigned height, int t
         m->video.big_tall = 0;
         return 1;
     }
-    if (m->stock || width < 736 || width > 2048 || (width & 15) || height < 365 || height > 1536 ||
+    if ((m->stock && !m->fpga_desktop) || width < 736 || width > 2048 || (width & 15) || height < 365 || height > 1536 ||
         width / 8 * height > LISA_DESKTOP_MAX_BYTES) {
         return 0;
     }

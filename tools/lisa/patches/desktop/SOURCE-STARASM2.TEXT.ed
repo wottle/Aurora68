@@ -2,7 +2,8 @@
        .def A68DESK
       ;PROCEDURE A68DESK(var wide, high : integer)   (ours, for a larger screen)
       ;wide and high are the screen the machine offers, in pixels; both 0 on a machine that is not
-      ;Aurora68, which is asked nothing more than an instruction every 68000 has
+      ;Aurora68, which is asked nothing more than an instruction every 68000 has, nor the owner's
+      ;LisaFPGA offering one, which says so where a Lisa has only its bus error status
 A68DESK
        move.l  #$4136383F,d0   ;'A68?'
        .word   $C140           ;exg d0,d0: Aurora68 answers 'A68!'
@@ -10,7 +11,11 @@ A68DESK
        move.l  4(sp),a0        ;high
        clr.w   (a0)
        cmp.l   #$41363821,d0
+       beq.s   deskask
+       move.l  $FCF8E8,d0      ;the LisaFPGA: 'LF' and 'DS' while it offers a screen
+       cmp.l   #$4C464453,d0
        bne.s   deskdone
+deskask
        move.w  $FCE0E8,d1      ;the width on offer
        move.w  $FCE0EA,(a0)    ;and the height
 deskdone

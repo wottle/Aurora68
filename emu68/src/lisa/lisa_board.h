@@ -44,6 +44,7 @@ struct LisaMachine {
     uint8_t vsrom[256];
     uint8_t have_vsrom;
     uint8_t stock;                  /* 1: a Lisa as Apple made it, with no information call and no probe (below) */
+    uint8_t fpga_desktop;           /* 1 with stock: the LisaFPGA's larger screen, signature and all (lisaSetDesktop) */
     struct LisaMmu mmu;
     struct LisaVia via_kbd;         /* $DD80: COPS, FDIR, CRDY, speaker */
     struct LisaVia via_par;         /* $D900: parallel port (ProFile) */
@@ -476,9 +477,19 @@ uint32_t lisaSerialByteUs(const struct LisaMachine *m);
  * screen it knows). width is a multiple of 16 from 736 to 2048, height from 365 to 1536, and the two together
  * no more than 130,048 bytes, what one MMU segment holds beside the 512 bytes Lisa OS keeps below its screen
  * and the 512 mapped after it (LisaGraf reads a few bytes past a screen's end, and the Lisa's own 32,760 bytes
- * have eight after them; 1024 by 768 is 98,304); 0, 0 withdraws the offer, which is how a machine starts. Not with `stock`. Not inside
+ * have eight after them; 1024 by 768 is 98,304); 0, 0 withdraws the offer, which is how a machine starts. Not with `stock` (unless fpga_desktop, below). Not inside
  * lisaRun; 0 for a size not offered. */
 int lisaSetDesktop(struct LisaMachine *m, unsigned width, unsigned height, int tall);
+/* 17 December 2026: the same screen on the owner's LisaFPGA board, which is a Lisa as Apple made it and must not
+ * answer the probe (its information call would be an illegal instruction there). Its fork of the LisaFPGA has the
+ * four words above and, while a screen is on offer, two more: $F8E8 reads 'LF' and $F8EA 'DS', where a Lisa has
+ * only the bus error status register, whose high byte nothing drives. A kernel built for the larger screen asks
+ * for those after the probe has failed. The host sets fpga_desktop with stock (lisarun --fpga-desktop) to be
+ * that board: the four words and the signature, the rules the same (a screen switched on only if it lies in
+ * RAM, off at reset and when the boot ROM returns), and lisaSetDesktop takes an offer. Without stock the flag
+ * does nothing. */
+#define LISA_FPGA_SIGN1 0x4c46u         /* 'LF' at $FCF8E8 */
+#define LISA_FPGA_SIGN2 0x4453u         /* 'DS' at $FCF8EA */
 #define LISA_DESKTOP_MAX_BYTES 130048u
 /* the screen as the video sees it now: 1 bit a pixel, 1 is black, width / 8 bytes a line (90 on the Lisa's
  * own); width and height out */
