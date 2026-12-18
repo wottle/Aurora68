@@ -74,7 +74,8 @@ static uintptr_t pool_off;
 /* ---- time ------------------------------------------------------------------ */
 #if defined(PSMAC) && defined(PSMAC_PI4_LED)
 extern void psmac_led_usb(int n);
-#define USB_LED(n) psmac_led_usb(n)
+static int usb_last_code;
+#define USB_LED(n) do { usb_last_code = (n); psmac_led_usb(n); } while (0)
 #else
 #define USB_LED(n) ((void)0)
 #endif
@@ -167,14 +168,15 @@ static of_node_t *pcie_node(void)
 static int pcie_find(void)
 {
     of_node_t *n = pcie_node();
-    if (!n) { xlog("[FRF-XHCI] no pcie0 in the device tree - not a Pi 4/CM4?\n"); return -1; }
+    if (!n) { xlog("[FRF-XHCI] no pcie0 in the device tree - not a Pi 4/CM4?\n"); USB_LED(2); return -1; }
     of_property_t *reg = dt_find_property(n, "reg");
     of_property_t *pv  = dt_find_property(n, "emu68,pci-mmio-virt");
     of_property_t *rg  = dt_find_property(n, "ranges");
-    if (!reg || !pv || !rg) { xlog("[FRF-XHCI] pcie0: reg/ranges/emu68,pci-mmio-virt missing\n"); return -1; }
+    if (!reg || !pv || !rg) { xlog("[FRF-XHCI] pcie0: reg/ranges/emu68,pci-mmio-virt missing\n"); USB_LED(12 + (!reg ? 0 : 0) + (!pv ? 1 : 0) + (!rg ? 2 : 0)); return -1; }   /* 12 only reg missing... 13 no mmio-virt, 14 no ranges, 15+ several */
     int ac = (int)dt_get_property_value_u32(n->on_parent, "#address-cells", 2, 0);
     uint32_t *r = reg->op_value;
     rc = scb_virt(r[ac - 1]);
+    if (!rc) USB_LED(17);                       /* /scb has no range for the controller's registers */
     mmio_virt = ((uint32_t *)pv->op_value)[0];
 #ifdef PSMAC
     rc = alice_periph_hi(rc); mmio_virt = alice_periph_hi(mmio_virt);   /* the mapping no Mac MMU switch unmaps */
@@ -1037,7 +1039,7 @@ void __attribute__((noreturn)) frf_xhci_main(void)
 #endif
     xlog("[FRF-XHCI] Pi 4 USB-A: kernel xHCI driver (keyboard + mouse), DMA pool %p\n", (void *)pool);
     USB_LED(1);                                    /* started */
-    if (pcie_find()) { USB_LED(2); goto dead; }
+    if (pcie_find()) { if (usb_last_code <= 1) USB_LED(18); goto dead; }
     {   /* The kernel owns the PCIe link and the VL805 from here. Hide the
            pcie0 alias from AmigaOS: rondoval's bcmpcie.library looks the
            controller up by that alias, so an xhci.device started by mistake
@@ -1097,5 +1099,8 @@ dead:
     { extern volatile int frf_usb_failed; frf_usb_failed = 1; }
     xlog("[FRF-XHCI] FAIL: USB-A ports unavailable - use frf_usb=neptune and AmigaOS's xhci.device, or the USB-C port\n");
     ready();
+#if defined(PSMAC) && defined(PSMAC_PI4_LED)
+    for (;;) { psmac_led_usb(usb_last_code); alice_net_poll(); }   /* the failure's code again and again, for someone who looked away */
+#endif
     for (;;) { alice_net_poll(); __asm__ volatile("yield"); }     /* CPU1 still runs the network */
 }
