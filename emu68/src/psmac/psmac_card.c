@@ -2528,7 +2528,6 @@ static void card_start(void)
     { const char *o = psmac_option("mac.cardslow"); if (o) { uint32_t v = 0; while (*o >= '0' && *o <= '9') v = v * 10 + (uint32_t)(*o++ - '0'); card_slow_us = v; kprintf("[CARD] mac.cardslow=%u: %u us more per sector read (a slow card, for the testbed)\n", v, v); } }
     const char *o = psmac_option("mac.card");
     if (o && o[0] == 'o' && o[1] == 'f') { sd.state = -2; pair_state = -1; kprintf("[CARD] off (mac.card=off)\n"); return; }
-    if (alice_pi_is_2711()) { sd.state = -1; pair_state = -1; kprintf("[CARD] the Pi 4's card controller is not supported yet: nothing saved\n"); return; }
     sd.ro = o && o[0] == 'r' && o[1] == 'o';
     int e = early_done ? early_init_rc : sd_init();
     if (e) { sd.state = -1; pair_state = -1; kprintf("[CARD] the SD card does not answer on the sdhost controller (%d, status %x)\n", e, sd.last_hsts); return; }
@@ -2783,7 +2782,7 @@ int psmac_card_early(void)
     if (early_done) return early_init_rc || early_mount_rc ? -1 : 0;
     if (early_failed) return -1;
     const char *o = psmac_option("mac.card");
-    if ((o && o[0] == 'o' && o[1] == 'f') || alice_pi_is_2711()) return -1;   /* card_start says why */
+    if ((o && o[0] == 'o' && o[1] == 'f')) return -1;   /* card_start says why */
     uint64_t t0 = early_t0 = cnt();
     early_phase = 1;
     early_init_rc = sd_init();
