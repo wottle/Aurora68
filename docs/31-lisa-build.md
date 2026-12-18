@@ -15,8 +15,8 @@ release's licence lets you build it, not pass it on, and the same goes for disks
 ## 1. What you need
 
 **For the Lisa:** a Raspberry Pi 3B, 3B+ or 3A+, a microSD card (FAT32, any size from 64 MB; more for big
-ProFiles), an HDMI monitor, a USB keyboard and mouse. The Pi 4 does not work yet (the kernel does not drive
-its card reader).
+ProFiles), an HDMI monitor, a USB keyboard and mouse. The Pi 4 starts the Lisa and reads its card (docs/08
+item 196) but has no keyboard or mouse yet: the kernel does not drive its USB ports.
 
 **For building:**
 
