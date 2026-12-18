@@ -2674,8 +2674,8 @@ static void convertRow(const uint8_t *screen, const uint16_t *plane, uint32_t y)
                 renderRow(y * 3 / 2 + 1, screen, plane, y, y);
             }
         } else {
-            renderRow((y * 3 + 1) / 2, screen, plane, y - 1, y);                    /* 3m+1: with the one before */
-            renderRow((y * 3 + 1) / 2 + 1, screen, plane, y, y);                    /* 3m+2: the row itself */
+            renderRow(y * 3 / 2, screen, plane, y - 1, y);                          /* 3m+1: with the one before */
+            renderRow(y * 3 / 2 + 1, screen, plane, y, y);                          /* 3m+2: the row itself */
         }
         return;
     }
