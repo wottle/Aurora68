@@ -107,6 +107,17 @@ static void led_stage_blink(void)
     for (int i = 0; i < n; i++) { led_set(1); led_wait_ms(150); led_set(0); led_wait_ms(150); }
     led_wait_ms(1000);
 }
+/* a code from somewhere else in the kernel: three quick flickers, then n slow blinks (the card's steps, psmac_card.c) */
+void psmac_led_code(int n)
+{
+    static volatile int busy;
+    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) return;
+    for (int i = 0; i < 3; i++) { led_set(1); led_wait_ms(50); led_set(0); led_wait_ms(50); }
+    led_wait_ms(400);
+    for (int i = 0; i < n; i++) { led_set(1); led_wait_ms(350); led_set(0); led_wait_ms(350); }
+    led_wait_ms(1500);
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+}
 void psmac_led_fatal(void)
 {
     for (;;) { led_set(1); led_wait_ms(40); led_set(0); led_wait_ms(40); }
