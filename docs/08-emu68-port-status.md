@@ -9091,3 +9091,25 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      (`reset_poll`) that was left alone.
    - *Update, 17 December 2026:* the owner ran this branch with the Lisa Mini Pi launcher on a Pi 3B and reports that it
      works. The individual checks above were not recorded.
+
+196. **The Lisa on a Raspberry Pi 4B, first run (17 and 18 December 2026, branch `pi4`).** The owner's Pi 4B (Raspberry Pi
+   OS on its card, the Lisa Mini Pi launcher's `tryboot` layout: `aurora68/` and `tryboot.txt`) started this kernel with
+   `0 tryboot` and the Lisa's ROMs in the container. What was found, in order:
+   - *The firmware side works on a Pi 4:* `os_prefix=aurora68/` and the one-shot restart are honoured, and a power cycle
+     returns to Linux.
+   - *Nothing on HDMI1, the Lisa on HDMI0.* With the monitor on the port further from the USB-C power connector the
+     firmware's rainbow square stayed; on the port beside it the Lisa's boot screen appeared. The LED (below) showed the
+     kernel was running on both.
+   - *A debugging aid for a Pi with no serial cable:* `cmake -DPSMAC_PI4_LED=ON` (psmac_boot.c) blinks the ACT LED
+     (GPIO 42) the number of each `psmac_boot_mark` as it is passed, and flickers fast on a fatal exception; the card
+     code adds codes of its own (three quick flickers, then n slow blinks; 9 = the card initialised). Not for a Pi 3.
+   - *The card:* psmac_card.c had two guards that refused a BCM2711 (`card_start` and the early look); the kernel had no
+     Pi 4 card reader. A polled SDHCI driver for the EMMC2 controller (`PERI + 0x340000`, `q_init`, `q_read`,
+     `q_write_send`, `q_write_poll`) now sits beneath the same FAT code; a Cortex-A72 (MIDR part 0xd08) selects it. With
+     `mac.card=ro` (reads only) on the first run it read the owner's ProFile, and Lisa OS started from it.
+   - *Lisa error 10701* on that first run was the 2 MiB default memory with an Office System built for more: the Pi 3's
+     `lisa.ram=128` and `lisa.screen=1024x768` had not been put in the Pi 4's cmdline.txt.
+   - *Reached: the Lisa Office System's desktop on a Pi 4B,* by the owner's report (17/18 December 2026), with the card
+     read-only. *Not done, not tested:* writes to the card (the ProFile's blocks, pairings, the log: the new write code
+     has not run), any USB device (the Pi 4's ports are behind the VL805 on PCIe; `psmac_usb.c` drives only the Pi 3's DWC2,
+     so no keyboard or mouse), Bluetooth, WiFi, sound, the restart back to Linux (`lisa.off=restart`), and the speed.
