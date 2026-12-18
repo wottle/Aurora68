@@ -1090,7 +1090,9 @@ void __attribute__((noreturn)) frf_xhci_main(void)
                 if (devs[s].used && devs[s].is_hub) hub_poll(s);
         }
         pt_service();                              /* Neptune's devices (frf_xhci_pt.c) */
+#ifndef PSMAC
         alice_net_poll();                          /* the WiFi's turn (src/alice/alice_net.c) */
+#endif                                             /* the Lisa kernel: core 3 runs it, and two cores in one coroutine stalled both (Pi 4, 18 December 2026) */
         if (frf_native_usb_reboot_requested()) {
             xlog("[FRF-XHCI] Ctrl+LeftShift+F11: host reboot\n");
             aga_reboot(0);
@@ -1103,7 +1105,11 @@ dead:
     xlog("[FRF-XHCI] FAIL: USB-A ports unavailable - use frf_usb=neptune and AmigaOS's xhci.device, or the USB-C port\n");
     ready();
 #if defined(PSMAC) && defined(PSMAC_PI4_LED)
-    for (;;) { psmac_led_usb(usb_last_code); alice_net_poll(); }   /* the failure's code again and again, for someone who looked away */
+    for (;;) { psmac_led_usb(usb_last_code); }   /* the failure's code again and again, for someone who looked away */
 #endif
+#ifdef PSMAC
+    for (;;) __asm__ volatile("wfe");                                  /* the Lisa kernel: core 3 runs the network */
+#else
     for (;;) { alice_net_poll(); __asm__ volatile("yield"); }     /* CPU1 still runs the network */
+#endif
 }
