@@ -34,12 +34,18 @@ int psmac_is_pi4(void)
 /* core 1, from psmac_usb_start on a Pi 4: never returns */
 void __attribute__((noreturn)) psmac_xhci_main(void)
 {
-    uint8_t *mem = tlsf_malloc_aligned(tlsf, XHCI_POOL_BYTES, XHCI_POOL_BYTES);
-    if (!mem) {
-        kprintf("[USB] no room for the xHCI DMA pool (2 MiB): the USB-A ports stay off\n");
+    /* The VL805's DMA goes through the BCM2711's PCIe inbound window, which Linux limits to the first 3 GiB (its
+       dma-ranges). The kernel's own heap sits at the very top of RAM (f8200000 on a 4 GB Pi: the first try, where the
+       controller's command ring never answered), so the pool is taken from the end of the first block of system
+       memory instead, below 1 GiB, as psmac_lisa.c's carve() takes the Lisa's RAM from its front. */
+    uintptr_t top = (sys_memory[0].mb_Base + sys_memory[0].mb_Size) & ~(uintptr_t)(XHCI_POOL_BYTES - 1);
+    uintptr_t phys = top - XHCI_POOL_BYTES;
+    if (top < XHCI_POOL_BYTES || phys < sys_memory[0].mb_Base || top > 0xc0000000u) {
+        kprintf("[USB] no room for the xHCI DMA pool (2 MiB below 3 GiB): the USB-A ports stay off\n");
         for (;;) __asm__ volatile("wfe");
     }
-    uintptr_t phys = mmu_virt2phys((uintptr_t)mem);
+    sys_memory[0].mb_Size = phys - sys_memory[0].mb_Base;
+    uint8_t *mem = (uint8_t *)(0xffffff9000000000ull + phys);     /* the kernel's cached alias of all RAM, for the one flush */
     arm_flush_cache((uintptr_t)mem, XHCI_POOL_BYTES);   /* nothing dirty may be written back over the controller's data later */
     mmu_map(phys, XHCI_POOL_VA, XHCI_POOL_BYTES, MMU_ACCESS | MMU_ISHARE | MMU_ATTR_UNCACHED, (1u << 21) | (1u << 22));
     __asm__ volatile("dsb ish; isb" ::: "memory");
