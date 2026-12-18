@@ -78,6 +78,7 @@ static int usb_last_code;
 #define USB_LED(n) do { usb_last_code = (n); psmac_led_usb(n); } while (0)
 #else
 #define USB_LED(n) ((void)0)
+static int usb_last_code;
 #endif
 static inline uint64_t now_ticks(void) { uint64_t v; __asm__ volatile("mrs %0, CNTVCT_EL0" : "=r"(v)); return v; }
 static inline uint64_t tick_hz(void)   { uint64_t v; __asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(v)); return v; }

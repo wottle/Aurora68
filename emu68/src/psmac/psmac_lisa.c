@@ -187,6 +187,7 @@ static int desk_tall;                       /* its pixels the Lisa's shape, not 
 static uint32_t view_w = LISA_W;            /* what the Lisa shows now */
 static uint32_t view_h = LISA_H;
 static uint32_t view_bytes = ROW_BYTES;     /* a line of it */
+static int view_filter;                     /* lisa.vfilter=on: the stretched rows are averages (below, renderRow) */
 static int view_tall = 1;                   /* the Lisa's own tall pixels: three rows for two */
 static uint8_t shown[VIEW_BYTES_MAX];
 static uint8_t row_valid[VIEW_ROWS_MAX];
@@ -2613,37 +2614,78 @@ static void drawPanel(void)
     panelText(panel_pixels, 24, 98, "The Lisa's clocks keep their time.", 0);
 }
 
-/* One of the Lisa's rows into the buffer's one or two rows, the panel over it where it is open; pairs, the row's
- * colours (lisaColourPlane), or 0 for black and white */
-static void convertRow(const uint8_t *bits, const uint16_t *pairs, uint32_t y)
+/* A pixel of one of the Lisa's rows as a colour: the panel over it where it is open; pairs, the row's colours
+ * (lisaColourPlane), or 0 for black and white */
+static uint32_t rowRgb(const uint8_t *bits, const uint16_t *pairs, const uint32_t *palette, uint32_t y, uint32_t x)
 {
-    uint32_t first = view_tall ? y * 3 / 2 : y;
-    uint32_t end = view_tall ? (y + 1) * 3 / 2 : y + 1;
-    int in_panel = panel_open && y >= PANEL_Y && y < PANEL_Y + PANEL_H;
+    int on = (bits[x >> 3] >> (7 - (x & 7))) & 1;
+
+    if (panel_open && y >= PANEL_Y && y < PANEL_Y + PANEL_H && x >= PANEL_X && x < PANEL_X + PANEL_W) {
+        return panel_pixels[(y - PANEL_Y) * PANEL_W + x - PANEL_X] ? 0 : 0xffffffu;
+    }
+    if (pairs != 0) {
+        return lisaColourOf(palette, pairs[x], on);
+    }
+    return on ? 0 : 0xffffffu;
+}
+
+/* lisa.vfilter=on (18 December 2026, on the owner's photo of a 1024x768 monitor: with three rows shown for two, every
+ * second Lisa row was shown twice, so a horizontal stroke of text was one row tall in one place and two in the next).
+ * The Lisa's rows 2m and 2m+1 are shown as three: 2m as it is, 2m+1 as it is, and between them their average: a
+ * stroke is one and a half rows tall wherever it falls, at the price of a grey row where two rows differ. */
+/* One of the buffer's rows from Lisa row ya, or the average of ya and yb where they differ */
+static void renderRow(uint32_t out_y, const uint8_t *screen, const uint16_t *plane, uint32_t ya, uint32_t yb)
+{
+    uint8_t *row = frame + (size_t)(out_y + frame_y) * frame_pitch + (size_t)frame_x * (frame_depth / 8);
     const uint32_t *palette = lisaColourPalette(machine);
+    const uint8_t *bits_a = screen + (size_t)ya * view_bytes;
+    const uint8_t *bits_b = screen + (size_t)yb * view_bytes;
+    const uint16_t *pairs_a = plane != 0 ? plane + (size_t)ya * view_w : 0;
+    const uint16_t *pairs_b = plane != 0 ? plane + (size_t)yb * view_w : 0;
 
-    for (uint32_t out_y = first; out_y < end; out_y++) {
-        uint8_t *row = frame + (size_t)(out_y + frame_y) * frame_pitch + (size_t)frame_x * (frame_depth / 8);
+    for (uint32_t x = 0; x < view_w; x++) {
+        uint32_t rgb = rowRgb(bits_a, pairs_a, palette, ya, x);
 
-        for (uint32_t x = 0; x < view_w; x++) {
-            int on = (bits[x >> 3] >> (7 - (x & 7))) & 1;
-            uint32_t rgb;
+        if (yb != ya) {
+            uint32_t other = rowRgb(bits_b, pairs_b, palette, yb, x);
 
-            if (in_panel && x >= PANEL_X && x < PANEL_X + PANEL_W) {
-                rgb = panel_pixels[(y - PANEL_Y) * PANEL_W + x - PANEL_X] ? 0 : 0xffffffu;
-            } else if (pairs != 0) {
-                rgb = lisaColourOf(palette, pairs[x], on);
-            } else {
-                rgb = on ? 0 : 0xffffffu;
-            }
-            if (frame_depth == 32) {
-                /* the firmware's byte order, as psmac_display.c's put() */
-                ((uint32_t *)row)[x] = LE32(frame_swap ? (rgb & 0xff00) | (rgb >> 16 & 0xff) | (rgb & 0xff) << 16 : rgb);
-            } else {
-                ((uint16_t *)row)[x] = LE16((uint16_t)((rgb >> 8 & 0xf800) | (rgb >> 5 & 0x07e0) | (rgb >> 3 & 0x001f)));
-            }
+            rgb = ((rgb & 0xfefefeu) >> 1) + ((other & 0xfefefeu) >> 1) + (rgb & other & 0x010101u);
         }
-        arm_flush_cache((uintptr_t)row, view_w * (frame_depth / 8));
+        if (frame_depth == 32) {
+            /* the firmware's byte order, as psmac_display.c's put() */
+            ((uint32_t *)row)[x] = LE32(frame_swap ? (rgb & 0xff00) | (rgb >> 16 & 0xff) | (rgb & 0xff) << 16 : rgb);
+        } else {
+            ((uint16_t *)row)[x] = LE16((uint16_t)((rgb >> 8 & 0xf800) | (rgb >> 5 & 0x07e0) | (rgb >> 3 & 0x001f)));
+        }
+    }
+    arm_flush_cache((uintptr_t)row, view_w * (frame_depth / 8));
+}
+
+/* One of the Lisa's rows into the buffer's one or two rows (three for two with view_tall); the neighbouring row's
+ * average too, with lisa.vfilter=on */
+static void convertRow(const uint8_t *screen, const uint16_t *plane, uint32_t y)
+{
+    if (view_tall && view_filter) {
+        if ((y & 1) == 0) {
+            renderRow(y * 3 / 2, screen, plane, y, y);                              /* 3m: the row itself */
+            if (y + 1 < view_h) {
+                renderRow(y * 3 / 2 + 1, screen, plane, y, y + 1);                  /* 3m+1: with the next */
+            } else {
+                renderRow(y * 3 / 2 + 1, screen, plane, y, y);
+            }
+        } else {
+            renderRow((y * 3 + 1) / 2, screen, plane, y - 1, y);                    /* 3m+1: with the one before */
+            renderRow((y * 3 + 1) / 2 + 1, screen, plane, y, y);                    /* 3m+2: the row itself */
+        }
+        return;
+    }
+    {
+        uint32_t first = view_tall ? y * 3 / 2 : y;
+        uint32_t end = view_tall ? (y + 1) * 3 / 2 : y + 1;
+
+        for (uint32_t out_y = first; out_y < end; out_y++) {
+            renderRow(out_y, screen, plane, y, y);
+        }
     }
 }
 
@@ -2686,7 +2728,7 @@ static void displayService(void)
         memcpy(kept, bits, view_bytes);
         row_valid[y] = 1;
         row_colour[y] = colour;
-        convertRow(bits, plane != 0 ? plane + (size_t)y * view_w : 0, y);
+        convertRow(screen, plane, y);
         if (psmac_counter() - now > frequency / 3000) {     /* a third of a millisecond, then USB's turn */
             next_frame = now;
             break;
@@ -3656,6 +3698,7 @@ int psmac_lisa_boot(void *image, uint32_t size)
     /* lisa.ram=N (14 December 2026): 3 to 128 MiB in place of the Lisa's 2, for a Lisa OS built with the memory
      * rules (tools/lisa/edits/mem.edits, docs/29-lisa-source.md section 5), which will not start with 2; Apple's
      * own Lisa OS and the boot ROM see the first 2 MiB whatever is given here */
+    view_filter = optionIs("lisa.vfilter", "on");
     uint32_t ram_megabytes = LISA_RAM_MAX >> 20;
     const char *ram_option = psmac_option("lisa.ram");
     if (ram_option != 0) {
