@@ -15,8 +15,8 @@ release's licence lets you build it, not pass it on, and the same goes for disks
 ## 1. What you need
 
 **For the Lisa:** a Raspberry Pi 3B, 3B+ or 3A+, a microSD card (FAT32, any size from 64 MB; more for big
-ProFiles), an HDMI monitor, a USB keyboard and mouse. The Pi 4 starts the Lisa and reads its card (docs/08
-item 196) but has no keyboard or mouse yet: the kernel does not drive its USB ports.
+ProFiles), an HDMI monitor, a USB keyboard and mouse. The Pi 4B starts the Lisa, reads and writes its card, takes a USB
+keyboard and mouse and joins WiFi (docs/08 items 196 to 200; the owner's reports, not a release).
 
 **For building:**
 
@@ -155,6 +155,16 @@ restarts the Pi, instead of idling until F10. On a card of its own the Pi simply
 there. It is for a Pi that boots Raspberry Pi OS and starts this kernel for one boot (a `tryboot` restart, as
 the Lisa Mini Pi project does): the restart clears the partition number in the Pi's watchdog register, so the
 Pi comes back to Linux. Without the word nothing changes: the Lisa waits for F10, as before.
+
+**More words for cmdline.txt that are not build options** (18 December 2026; docs/08 items 197 to 200):
+
+- `lisa.vfilter=off` turns off the averaging of the extra row where the Lisa's pixels are shown taller than wide (three rows for two). It is on by
+  default there: without it every second Lisa row is shown twice and a stroke of text is one row tall in one place and two in the next.
+- `lisa.button=17,18` is a power button on GPIO17 and its LED on GPIO18 (the Lisa Mini Pi's wiring): a press is F10, the LED is lit while the
+  Lisa is on. `27l,22l` for a button to ground and an LED to 3.3 V; a pin alone is allowed (`17`, `,18`); not pins 14 and 15.
+- `lisa.logtime=on` puts the time since power-on in front of every line a native program (the FujiNet's card) logs.
+- On a Pi 4B the kernel starts the Lisa, reads and writes the card, takes a USB keyboard and mouse and joins WiFi (the chip's firmware must be the
+  pinned 7.45.241 of `tools/get-firmware.sh`, in `wifi-firmware/`). The monitor must be on HDMI0, the port next to the USB-C power connector.
 
 **Building again** after `git pull`: the same command with the same `--out` (or `--home`) does only the
 steps whose files or options changed. A new ProFile is a new disk: the old pair is kept beside it as
