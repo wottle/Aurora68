@@ -9113,3 +9113,5 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      read-only. *Not done, not tested:* writes to the card (the ProFile's blocks, pairings, the log: the new write code
      has not run), any USB device (the Pi 4's ports are behind the VL805 on PCIe; `psmac_usb.c` drives only the Pi 3's DWC2,
      so no keyboard or mouse), Bluetooth, WiFi, sound, the restart back to Linux (`lisa.off=restart`), and the speed.
+   - *Resolution:* the owner reports the desktop at 1024x768 (`lisa.screen=1024x768`; the boot ROM's screen, before Lisa OS
+     starts, is shown at the original size).
