@@ -594,6 +594,11 @@ To see a larger screen: `lisarun --desktop 1024x768` (square pixels) or `--deskt
 Lisa's), and on the Pi `lisa.screen=1024x768` or `lisa.screen=1024x512,tall` in cmdline.txt.
 `1920x720,tall` fills a 1920 by 1080 monitor.
 
+The Lisa's pixels are shown three rows for two. With `lisa.vfilter=off` the second row of each pair is shown twice, so a stroke of text is one row
+tall in one place and two in the next; by default (since 18 December 2026) the row between is the average of the pair, which keeps a
+stroke one and a half rows tall wherever it falls, at the price of a grey row where two rows differ. It acts wherever the pixels are tall, the
+Lisa's own 720 by 364 included.
+
 They go with every other patch. `STARTUP` is also changed by `osversion`, `mem` and `mem128`, at other
 lines. With the memory patches the screen still comes from the Lisa's own first 2 MB, which is where
 start-up's free memory is.

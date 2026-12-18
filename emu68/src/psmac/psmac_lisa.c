@@ -191,7 +191,7 @@ static uint32_t view_bytes = ROW_BYTES;     /* a line of it */
  * and nothing to say whether the Lisa had turned itself off or the loop slept for good): 1 running the 68000, 2 sleeping until
  * real time catches up, 3 the Lisa is off (the power switch), 0 not yet */
 static volatile uint32_t loop_state;
-static int view_filter;                     /* lisa.vfilter=on: the stretched rows are averages (below, renderRow) */
+static int view_filter;                     /* lisa.vfilter (default on): the stretched rows are averages (below, renderRow) */
 static int view_tall = 1;                   /* the Lisa's own tall pixels: three rows for two */
 static uint8_t shown[VIEW_BYTES_MAX];
 static uint8_t row_valid[VIEW_ROWS_MAX];
@@ -2636,7 +2636,7 @@ static uint32_t rowRgb(const uint8_t *bits, const uint16_t *pairs, const uint32_
     return on ? 0 : 0xffffffu;
 }
 
-/* lisa.vfilter=on (18 December 2026, on the owner's photo of a 1024x768 monitor: with three rows shown for two, every
+/* lisa.vfilter, on by default and off with lisa.vfilter=off (18 December 2026, on the owner's photo of a 1024x768 monitor: with three rows shown for two, every
  * second Lisa row was shown twice, so a horizontal stroke of text was one row tall in one place and two in the next).
  * The Lisa's rows 2m and 2m+1 are shown as three: 2m as it is, 2m+1 as it is, and between them their average: a
  * stroke is one and a half rows tall wherever it falls, at the price of a grey row where two rows differ. */
@@ -3748,7 +3748,7 @@ int psmac_lisa_boot(void *image, uint32_t size)
     /* lisa.ram=N (14 December 2026): 3 to 128 MiB in place of the Lisa's 2, for a Lisa OS built with the memory
      * rules (tools/lisa/edits/mem.edits, docs/29-lisa-source.md section 5), which will not start with 2; Apple's
      * own Lisa OS and the boot ROM see the first 2 MiB whatever is given here */
-    view_filter = optionIs("lisa.vfilter", "on");
+    view_filter = !optionIs("lisa.vfilter", "off");     /* on unless lisa.vfilter=off (it only acts where the pixels are tall) */
     uint32_t ram_megabytes = LISA_RAM_MAX >> 20;
     const char *ram_option = psmac_option("lisa.ram");
     if (ram_option != 0) {
