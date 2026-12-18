@@ -12,6 +12,7 @@
 #include "lisa_board.h"
 #include "lisacard.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "musashi/m68k.h"
@@ -96,6 +97,9 @@ static void syncNow(struct LisaMachine *m)
     updateIrq(m);
 }
 
+static void serialFast(struct LisaMachine *m);                  /* Serial B's FujiNet, lisa.serialb=fast */
+static uint64_t serialFastNext(const struct LisaMachine *m);
+
 static uint64_t nextEvent(struct LisaMachine *m)
 {
     uint64_t t = m->cycles, next = 4096, e;
@@ -124,6 +128,10 @@ static uint64_t nextEvent(struct LisaMachine *m)
     }
     if (m->video.next_vint > t && m->video.next_vint - t < next) {
         next = m->video.next_vint - t;
+    }
+    e = serialFastNext(m);
+    if (e < next) {
+        next = e;
     }
     if (m->fdc.have_rom && next > 256) {
         next = 256;                     /* keep the 6504 close to the 68000 for the shared RAM */
@@ -1010,6 +1018,12 @@ static int nativeRun(struct LisaMachine *m, uint8_t *block, int may_slice)
 #define A68N_BLOCK_MAGIC 0x4136384Eu    /* 'A68N' (psmac_native.h) */
 #define NB_HANDLE_E (-5)                /* A68N_E_HANDLE: no such image, as a Lisa program is told */
 
+/* Serial B's FujiNet (below): its fields in the host's block before each turn of that card, and what the card
+   left there after it */
+static void serialBefore(struct LisaMachine *m);
+static void serialAfter(struct LisaMachine *m);
+static void serialClear(struct LisaMachine *m);
+
 /* one operation on the host's card, its block reachable; the status */
 static int serviceOp(struct LisaMachine *m, unsigned op, uint32_t sel, uint32_t a0, uint32_t a1)
 {
@@ -1039,14 +1053,17 @@ static void serviceForget(struct LisaMachine *m)
     m->card_block = 0;
     m->card_service = 0;
     m->service_more = 0;
+    serialClear(m);         /* what waited for it, or from it, goes with it */
 }
 
 /* one turn of the host's card; 0, or -1 if it has stopped */
 static int serviceTurn(struct LisaMachine *m)
 {
     const uint8_t *svc = m->ram + m->ram_size;
-    int status = serviceOp(m, NB_OP_RESUME, 0, LISACARD_GO, 0);
+    int status;
 
+    serialBefore(m);
+    status = serviceOp(m, NB_OP_RESUME, 0, LISACARD_GO, 0);
     if (status != NB_ASKS) {
         logf_(m, "lisa: LisaTCP: the card stopped (status %d); it starts again at the next exchange", status, 0);
         serviceForget(m);
@@ -1054,6 +1071,7 @@ static int serviceTurn(struct LisaMachine *m)
     }
     m->service_more = (blockWordAt(svc + CB_CARD_FLAGS) & LISACARD_C_MORE) != 0 ||
                       (blockWordAt(svc + CB_HOST_FLAGS) & LISACARD_H_MORE) != 0;
+    serialAfter(m);
     return 0;
 }
 
@@ -1077,12 +1095,14 @@ static int serviceStart(struct LisaMachine *m)
     }
     m->card_service = 1;
     m->service_starts++;
+    serialBefore(m);                /* the first turn is the CALL's */
     status = serviceOp(m, NB_OP_CALL, LISACARD_SEL_RUN, LISACARD_SERVICE, LISACARD_FILES_BYTES);
     if (status != NB_ASKS) {
         logf_(m, "lisa: LisaTCP: the card did not start (status %d)", status, 0);
         serviceForget(m);
         return -1;
     }
+    serialAfter(m);
     return 0;
 }
 
@@ -1263,6 +1283,377 @@ void lisaCardStop(struct LisaMachine *m)
         serviceOp(m, NB_OP_RESUME, 0, LISACARD_END, 0);    /* the card closes its connections and returns */
     }
     serviceForget(m);
+}
+
+/* ---------------- Serial B's FujiNet (lisa_board.h, lisaSerialTick; lisacard.h, struct lisacard_serial) ---------------- */
+
+#define SB(field) offsetof(struct lisacard_serial, field)
+#define SB_RETRY_US 1000000u        /* a card that would not start is tried again after this long */
+#define SB_RATE_LOG_US 1000000u     /* the rate in force is told at most this often */
+
+/* the serial part of the host's block */
+static uint8_t *serialBlock(struct LisaMachine *m)
+{
+    return m->ram + m->ram_size + LISACARD_BYTES + offsetof(struct lisacard_ltcp, serial);
+}
+
+/* the image in the drive is the M: device's (in media_mem) */
+static int mediaInDrive(const struct LisaMachine *m)
+{
+    const struct LisaSony *d = &m->fdc.drive;
+
+    return d->inserted && m->media_mem != 0 && d->data >= m->media_mem && d->data < m->media_mem + m->media_max;
+}
+
+/* both rings empty and any image being received dropped (the one in the drive stays: it is the drive's now) */
+static void serialClear(struct LisaMachine *m)
+{
+    m->serialb_card_head = m->serialb_card_count = 0;
+    m->serialb_lisa_head = m->serialb_lisa_count = 0;
+    m->serialb_offered = 0;
+    m->serialb_room = 0;
+    m->media_open = 0;
+}
+
+/* a byte the Lisa sent on channel B, for the card */
+static void serialFromLisa(struct LisaMachine *m, uint8_t byte)
+{
+    m->serialb_in++;
+    if (m->card_handle != 0 && !m->card_service) {
+        m->serialb_dropped++;      /* a tool holds the card (lisacard.h): nobody to give it to */
+        return;
+    }
+    if (!m->card_service) {
+        if (!ltcpOffered(m) || (m->serialb_failed && m->serialb_now - m->serialb_failed_at < SB_RETRY_US)) {
+            m->serialb_dropped++;
+            return;
+        }
+        if (serviceStart(m) != 0) {
+            m->serialb_failed = 1;
+            m->serialb_failed_at = m->serialb_now;
+            m->serialb_dropped++;
+            return;
+        }
+        m->serialb_failed = 0;
+    }
+    if (m->serialb_card_count >= LISA_SERIALB_TO_CARD) {
+        m->serialb_dropped++;
+        return;
+    }
+    m->serialb_to_card[(m->serialb_card_head + m->serialb_card_count++) % LISA_SERIALB_TO_CARD] = byte;
+    m->service_more = 1;            /* a turn at once */
+}
+
+static void serialTransmit(struct LisaScc *scc, int channel, uint8_t byte)
+{
+    struct LisaMachine *m = (struct LisaMachine *)((uint8_t *)scc - offsetof(struct LisaMachine, scc));
+
+    if (channel == LISA_SCC_B && m->serialb_fujinet) {
+        serialFromLisa(m, byte);
+    } else if (m->serialb_chain != 0) {
+        m->serialb_chain(scc, channel, byte);
+    }
+}
+
+/* the board's transmit hook in place while the FujiNet is offered, the host's own back when it is not */
+static void serialHook(struct LisaMachine *m)
+{
+    if (m->serialb_fujinet && m->scc.transmit != serialTransmit) {
+        m->serialb_chain = m->scc.transmit;
+        m->scc.transmit = serialTransmit;
+    } else if (!m->serialb_fujinet && m->scc.transmit == serialTransmit) {
+        m->scc.transmit = m->serialb_chain;
+        m->serialb_chain = 0;
+    }
+}
+
+static void serialBefore(struct LisaMachine *m)
+{
+    uint8_t *s = serialBlock(m);
+    uint32_t n = 0, room = 0, free_room;
+
+    blockPutLong(s + SB(magic), LISACARD_SERIAL_MAGIC);
+    blockWord(s + SB(host_flags), m->serialb_fujinet ? LISACARD_SB_H_ON : 0);
+    if (m->serialb_fujinet) {
+        n = m->serialb_card_count < LISACARD_SB_DATA ? m->serialb_card_count : LISACARD_SB_DATA;
+        for (uint32_t i = 0; i < n; i++) {
+            s[SB(to_card) + i] = m->serialb_to_card[(m->serialb_card_head + i) % LISA_SERIALB_TO_CARD];
+        }
+        free_room = LISA_SERIALB_TO_LISA - m->serialb_lisa_count;
+        room = free_room < LISACARD_SB_DATA ? free_room : LISACARD_SB_DATA;
+    }
+    blockWord(s + SB(to_card_len), n);
+    blockWord(s + SB(to_lisa_room), room);
+    blockPutLong(s + SB(host_time), m->serialb_fujinet && m->unix_time != 0 ? m->unix_time(m) : 0);
+    /* the card's counts, so that a turn in which it does not get to them reads as nothing taken and nothing
+       given; media_seq, media_op, media_len, media_total and media[] stay as the card left them */
+    blockWord(s + SB(to_card_taken), 0);
+    blockWord(s + SB(to_lisa_len), 0);
+    m->serialb_offered = (uint16_t)n;
+    m->serialb_room = (uint16_t)room;
+}
+
+/* an image the card has finished: a DiskCopy 4.2 image of a diskette the Sony takes, into an empty drive;
+   LISACARD_MEDIA_* */
+static int mediaInsert(struct LisaMachine *m)
+{
+    struct LisaSony *d = &m->fdc.drive;
+    uint8_t *data, *tags;
+    int sides;
+
+    if (!m->media_open || m->media_got != m->media_total) {
+        return LISACARD_MEDIA_E_FORMAT;
+    }
+    sides = lisaSonyImage(m->media_mem, m->media_got, &data, &tags);
+    if (sides == 0 || data != m->media_mem + 84) {
+        return LISACARD_MEDIA_E_FORMAT;     /* a bare image is not what the M: device sends */
+    }
+    /* what the drive will reach, from the header and in 64 bits, within what was received: the card is not
+       trusted to have sent a header whose sizes make sense */
+    if (84u + (uint64_t)sides * LISA_SONY_SECTORS * 512u +
+            (tags != 0 ? (uint64_t)sides * LISA_SONY_SECTORS * 12u : 0) > m->media_got ||
+            84u + (uint64_t)blockLong(m->media_mem + 64) + blockLong(m->media_mem + 68) > m->media_got) {
+        return LISACARD_MEDIA_E_FORMAT;
+    }
+    if (d->inserted) {
+        return LISACARD_MEDIA_E_INSERT;
+    }
+    lisaSonyInsert(d, data, tags, sides, 1);
+    d->written = 0;                         /* after the insert, as the hosts do: in memory only */
+    d->written_context = 0;
+    m->media_mounts++;
+    logf_(m, "lisa: FujiNet: an M: diskette of %u bytes (%u sides) in the drive", m->media_got, (unsigned)sides);
+    return LISACARD_MEDIA_OK;
+}
+
+/* the card's M: operation; its result */
+static int mediaOp(struct LisaMachine *m, unsigned op, const uint8_t *s)
+{
+    uint32_t total = blockLong(s + SB(media_total));
+    uint32_t len = blockWordAt(s + SB(media_len));
+    int result;
+
+    len = len > LISACARD_MEDIA_DATA ? LISACARD_MEDIA_DATA : len;
+    switch (op) {
+    case LISACARD_MEDIA_BEGIN:
+        m->media_open = 0;                  /* one open already is discarded (lisacard.h) */
+        if (mediaInDrive(m)) {
+            return LISACARD_MEDIA_E_BUSY;   /* its memory is the diskette in the drive */
+        }
+        if (m->media_mem == 0 || m->media_max < LISA_MEDIA_MIN || total > m->media_max) {
+            return LISACARD_MEDIA_E_SIZE;
+        }
+        m->media_open = 1;
+        m->media_got = 0;
+        m->media_total = total;
+        return LISACARD_MEDIA_OK;
+    case LISACARD_MEDIA_DATA_OP:
+        if (!m->media_open) {
+            return LISACARD_MEDIA_E_FORMAT;
+        }
+        if (len > m->media_total - m->media_got) {
+            m->media_open = 0;
+            return LISACARD_MEDIA_E_SIZE;
+        }
+        memcpy(m->media_mem + m->media_got, s + SB(media), len);
+        m->media_got += len;
+        return LISACARD_MEDIA_OK;
+    case LISACARD_MEDIA_END:
+        if (total != 1) {
+            m->media_open = 0;              /* discarded, open or not */
+            return LISACARD_MEDIA_OK;
+        }
+        result = mediaInsert(m);
+        m->media_open = 0;
+        return result;
+    case LISACARD_MEDIA_EJECT:
+        if (!m->fdc.drive.inserted) {
+            return LISACARD_MEDIA_E_NODISK;
+        }
+        lisaSonyEject(&m->fdc.drive);
+        return LISACARD_MEDIA_OK;
+    case LISACARD_MEDIA_STATUS:
+        return m->fdc.drive.inserted ? 1 : 0;
+    default:
+        return LISACARD_MEDIA_E_FORMAT;
+    }
+}
+
+static void serialAfter(struct LisaMachine *m)
+{
+    uint8_t *s = serialBlock(m);
+    uint32_t taken, len, seq;
+
+    if (!m->serialb_fujinet) {
+        /* an op left from before the FujiNet went off is answered, not served, so that it never runs late */
+        seq = blockWordAt(s + SB(media_seq));
+        if (seq != blockWordAt(s + SB(media_ack))) {
+            blockWord(s + SB(media_result), (uint32_t)LISACARD_MEDIA_E_BUSY);
+            blockWord(s + SB(media_ack), seq);
+        }
+        return;
+    }
+    taken = blockWordAt(s + SB(to_card_taken));
+    taken = taken > m->serialb_offered ? m->serialb_offered : taken;
+    m->serialb_card_head = (m->serialb_card_head + taken) % LISA_SERIALB_TO_CARD;
+    m->serialb_card_count -= taken;
+    m->serialb_offered = 0;
+    len = blockWordAt(s + SB(to_lisa_len));
+    if (len > m->serialb_room) {
+        m->serialb_dropped += len - m->serialb_room;    /* more than it was given room for */
+        len = m->serialb_room;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        m->serialb_to_lisa[(m->serialb_lisa_head + m->serialb_lisa_count++) % LISA_SERIALB_TO_LISA] =
+            s[SB(to_lisa) + i];
+    }
+    m->serialb_room = 0;
+    seq = blockWordAt(s + SB(media_seq));
+    if (seq != blockWordAt(s + SB(media_ack))) {
+        int result = mediaOp(m, blockWordAt(s + SB(media_op)), s);
+
+        blockWord(s + SB(media_result), (uint32_t)result);
+        blockWord(s + SB(media_ack), seq);
+    }
+    /* a turn at once only while the card is taking what waits for it: a card that took nothing (one without the
+       FujiNet) gets the usual turns, and the ring to the Lisa, which empties at the Lisa's baud rate, never asks for one */
+    if (m->serialb_card_count != 0 && taken != 0) {
+        m->service_more = 1;
+    }
+}
+
+/* 17 December 2026: what the Lisa programs on channel B sets Serial B's pace (lisa_scc.h, lisaSccCharUs); a channel
+   not programmed, or at a rate outside 300..57600 baud, is paced as 9600 baud always was */
+uint32_t lisaSerialByteUs(const struct LisaMachine *m)
+{
+    uint32_t baud, us = lisaSccCharUs(&m->scc, LISA_SCC_B, &baud);
+
+    return us != 0 ? us : LISA_SERIALB_BYTE_US;
+}
+
+/* the rate in force, in baud (9600 for the fallback), told once when it changes; no more than once a second */
+static void serialRate(struct LisaMachine *m)
+{
+    uint32_t baud, us = lisaSccCharUs(&m->scc, LISA_SCC_B, &baud);
+
+    if (us == 0) {
+        baud = 9600;
+    }
+    if (baud != m->serialb_baud && m->serialb_now - m->serialb_rate_at >= SB_RATE_LOG_US) {
+        m->serialb_baud = baud;
+        m->serialb_rate_at = m->serialb_now;
+        if (us != 0) {
+            logf_(m, "lisa: FujiNet: Serial B paced at %u baud, as the Lisa set it (%u us a character)", baud, us);
+        } else {
+            logf_(m, "lisa: FujiNet: Serial B paced at %u baud: the Lisa has set no rate for it", baud, 0);
+        }
+    }
+}
+
+/* fast: bytes held a second for DTR (the receiver on, DTR off) are told once a hold, at most once a second */
+static void serialDtrWait(struct LisaMachine *m)
+{
+    if (m->serialb_lisa_count == 0 || lisaSccDtr(&m->scc, LISA_SCC_B)) {
+        m->serialb_dtr_since = 0;
+        m->serialb_dtr_told = 0;
+        return;
+    }
+    if (m->serialb_dtr_since == 0) {
+        m->serialb_dtr_since = m->serialb_now != 0 ? m->serialb_now : 1;
+    } else if (!m->serialb_dtr_told && m->serialb_now - m->serialb_dtr_since >= SB_RATE_LOG_US) {
+        m->serialb_dtr_told = 1;
+        logf_(m, "lisa: FujiNet: lisa.serialb=fast holds %u bytes for the Lisa while it keeps DTR off (WR5 bit 7); "
+              "a program that never raises DTR wants lisa.serialb=wire", m->serialb_lisa_count, 0);
+    }
+}
+
+void lisaSerialTick(struct LisaMachine *m, uint64_t micros)
+{
+    uint32_t byte_us;
+
+    m->serialb_now = micros;
+    serialHook(m);
+    if (!m->serialb_fujinet) {
+        serialClear(m);
+        m->serialb_quiet = 1;
+        return;
+    }
+    if (m->serialb_lisa_count != 0 && !lisaSccReceiving(&m->scc, LISA_SCC_B)) {
+        /* the receiver off (a program has closed the port): on a wire the bytes would be lost too, and none
+           is left for the next program that opens it */
+        m->serialb_dropped += m->serialb_lisa_count;
+        m->serialb_lisa_head = m->serialb_lisa_count = 0;
+        return;
+    }
+    if (m->serialb_fast) {
+        m->serialb_quiet = 1;       /* lisaRun puts the bytes in (serialFast); a line paced again starts afresh */
+        serialDtrWait(m);
+        return;
+    }
+    serialRate(m);
+    if (m->serialb_lisa_count == 0) {
+        m->serialb_quiet = 1;
+        return;
+    }
+    /* a line at the rate the Lisa has set (9600 baud if it has set none): each byte a character's time after the
+       last, or now if the line was quiet before it; and what a stall (a full FIFO, a host that did not look) has
+       made due is no more than the three characters the FIFO holds */
+    byte_us = lisaSerialByteUs(m);
+    if (m->serialb_quiet && m->serialb_due < micros) {
+        m->serialb_due = micros;
+    } else if (micros > m->serialb_due + 3ull * byte_us) {
+        m->serialb_due = micros - 3ull * byte_us;
+    }
+    m->serialb_quiet = 0;
+    /* as many as are due: a host that looks only each millisecond has two characters due at 19200 baud. Never
+       into a full FIFO: that byte waits, and so does the line */
+    while (m->serialb_lisa_count != 0 && micros >= m->serialb_due &&
+            lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
+        m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
+        m->serialb_lisa_count--;
+        m->serialb_out++;
+        m->serialb_due += byte_us;
+    }
+}
+
+/* 16 December 2026, lisa.serialb=fast: the machine cycles between two bytes, LISA_SERIALB_FAST_CPU of the CPU's at
+   its speed */
+static uint64_t serialFastGap(const struct LisaMachine *m)
+{
+    uint64_t gap = (uint64_t)LISA_SERIALB_FAST_CPU * 16 / m->speed16;
+
+    return gap != 0 ? gap : 1;
+}
+
+/* a byte could go in now, or once the CPU has run a while: one waits, the receiver is on and DTR is on */
+static int serialFastWaiting(const struct LisaMachine *m)
+{
+    return m->serialb_fast && m->serialb_fujinet && m->serialb_lisa_count != 0 &&
+           lisaSccReceiving(&m->scc, LISA_SCC_B) && lisaSccDtr(&m->scc, LISA_SCC_B);
+}
+
+/* lisaRun, at each step: the next byte into channel B's receiver if its time has come and the FIFO has room;
+   otherwise it waits (a receiver off is lisaSerialTick's, which empties the ring) */
+static void serialFast(struct LisaMachine *m)
+{
+    if (!serialFastWaiting(m) || m->cycles < m->serialb_fast_due ||
+            !lisaSccReceive(&m->scc, LISA_SCC_B, m->serialb_to_lisa[m->serialb_lisa_head])) {
+        return;
+    }
+    m->serialb_lisa_head = (m->serialb_lisa_head + 1) % LISA_SERIALB_TO_LISA;
+    m->serialb_lisa_count--;
+    m->serialb_out++;
+    m->serialb_fast_due = m->cycles + serialFastGap(m);
+}
+
+/* nextEvent's: the machine cycles to the next look serialFast needs (its time, or a gap on while the FIFO is
+   full), or UINT64_MAX when nothing waits */
+static uint64_t serialFastNext(const struct LisaMachine *m)
+{
+    if (!serialFastWaiting(m)) {
+        return UINT64_MAX;
+    }
+    return m->serialb_fast_due > m->cycles ? m->serialb_fast_due - m->cycles : serialFastGap(m);
 }
 
 /* 15 December 2026: the owner, "W[e] need to fix using the ARM CPU stopping the 68K". A call used to keep the
@@ -3811,6 +4202,7 @@ void lisaReset(struct LisaMachine *m)
 {
     cur = m;
     resetLine(m);
+    serialHook(m);             /* Serial B's FujiNet, if the host offers it */
     lisaCopsPowerOn(&m->cops, m->cycles);
     m->powered = 1;
     m68k_pulse_reset();
@@ -3837,6 +4229,7 @@ uint64_t lisaRun(struct LisaMachine *m, uint64_t cycles)
         int used;
 
         syncTo(m, m->cycles);
+        serialFast(m);
         updateIrq(m);
         slice = nextEvent(m);
         if (slice > end - m->cycles) {

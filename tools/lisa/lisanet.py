@@ -12,13 +12,16 @@
 # the card's ping and a server on the PC takes its telnet. Linux only (a TAP needs root or CAP_NET_ADMIN);
 # no other computer is involved and nothing leaves the PC unless the PC is set to route.
 #
-#   lisanet.py BASE [--tap NAME] [--address A.B.C.D] [--dhcp]
+#   lisanet.py BASE [--tap NAME] [--address A.B.C.D] [--dhcp] [--checksums]
 #
 #   BASE        the files BASE.tx and BASE.rx (made if they are not there); start this before the emulator
 #   --tap       the TAP's name (lisa0)
 #   --address   the PC's address on it, with a /24 around it (10.68.76.1)
 #   --dhcp      answer the card's DHCP requests: it gets the next address (10.68.76.2), the PC as its router
 #               and name server
+#   --checksums  the TCP and UDP checksums of IPv4 frames to the card made afresh (15 December 2026, for
+#               tools/lisa/fujinet-check.sh: in a Docker Desktop container, packets routed in from the internet
+#               reach the TAP with checksums nobody filled in, and the card rightly drops them)
 #
 # It runs until it is stopped (Ctrl-C or SIGTERM) and then says how many frames went each way.
 import fcntl
@@ -66,6 +69,26 @@ def checksum(data):
     return ~total & 0xffff
 
 
+def fill_checksums(frame):
+    """an IPv4 TCP or UDP frame with its checksum made afresh; any other frame as it is"""
+    if len(frame) < 34 or frame[12:14] != b'\x08\x00' or frame[14] >> 4 != 4 or frame[23] not in (6, 17):
+        return frame
+    ihl = (frame[14] & 15) * 4
+    total = struct.unpack('>H', frame[16:18])[0]
+    if struct.unpack('>H', frame[20:22])[0] & 0x3fff or total > len(frame) - 14 or total < ihl + 8:
+        return frame                                    # a fragment: its checksum covers the whole datagram
+    proto = frame[23]
+    seg = bytearray(frame[14 + ihl:14 + total])
+    at = 16 if proto == 6 else 6
+    if len(seg) < at + 2 or (proto == 17 and seg[6:8] == b'\0\0'):
+        return frame                                    # too short, or UDP without a checksum
+    seg[at:at + 2] = b'\0\0'
+    pseudo = frame[26:34] + struct.pack('>BBH', 0, proto, len(seg))
+    sum_ = checksum(pseudo + bytes(seg))
+    seg[at:at + 2] = struct.pack('>H', sum_ if sum_ or proto == 6 else 0xffff)
+    return frame[:14 + ihl] + bytes(seg) + frame[14 + total:]
+
+
 def dhcp_answer(frame, server, client):
     """The answer to the card's DHCP frame, or None if it is not one."""
     if len(frame) < 14 + 20 + 8 + 240 or frame[12:14] != b'\x08\x00' or frame[23] != 17:
@@ -106,6 +129,7 @@ def main(argv):
     tap = 'lisa0'
     address = '10.68.76.1'
     dhcp = False
+    fill = False
     i = 1
     while i < len(argv):
         if argv[i] == '--tap' and i + 1 < len(argv):
@@ -117,6 +141,9 @@ def main(argv):
         elif argv[i] == '--dhcp':
             dhcp = True
             i += 1
+        elif argv[i] == '--checksums':
+            fill = True
+            i += 1
         elif base is None and not argv[i].startswith('-'):
             base = argv[i]
             i += 1
@@ -124,7 +151,7 @@ def main(argv):
             base = None
             break
     if base is None:
-        sys.stderr.write('usage: lisanet.py BASE [--tap NAME] [--address A.B.C.D] [--dhcp]\n')
+        sys.stderr.write('usage: lisanet.py BASE [--tap NAME] [--address A.B.C.D] [--dhcp] [--checksums]\n')
         return 2
     parts = address.split('.')
     client = '.'.join(parts[:3] + [str(int(parts[3]) + 1)])
@@ -152,6 +179,8 @@ def main(argv):
         if ready:
             frame = os.read(fd, 2048)
             if 14 <= len(frame) <= 1514:
+                if fill:
+                    frame = fill_checksums(frame)
                 out.write(struct.pack('>H', len(frame)) + frame)
                 received += 1
         if os.fstat(taken.fileno()).st_size < taken.tell():     # the emulator started the file afresh

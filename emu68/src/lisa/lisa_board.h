@@ -34,6 +34,8 @@
 #define LISA_CPU_HZ 5093760u
 #define LISA_RAM_MAX (2u * 1024 * 1024)      /* the Lisa's most, and what lisaInit sets */
 #define LISA_RAM_LIMIT (128u * 1024 * 1024)  /* the most lisaSetRamSize takes (15 MiB until a kernel had 32-bit page numbers) */
+#define LISA_SERIALB_TO_CARD 4096u           /* Serial B's FujiNet (lisaSerialTick): its two rings */
+#define LISA_SERIALB_TO_LISA 8192u
 
 /* 16 December 2026, level 12 (below, LISA_CALL_COLOUR_DRAW; lisa_board.c, colourDraw): a BitMap named by a
  * drawing call of LisaGraf's, as the board found it. base: the logical address; phys: where that is in RAM;
@@ -171,6 +173,36 @@ struct LisaMachine {
     uint32_t service_starts, ltcp_calls, ltcp_fails;
     uint32_t frame_calls, frames_in, frames_out;        /* level 6: LISA_CALL_FRAME */
     uint32_t frame_owner, frame_seen_ms;                /* who has claimed the frames, and when it last used them */
+    /* Serial B's FujiNet (below, lisaSerialTick). The host's: serialb_fujinet 1 to offer it; media_mem and
+     * media_max the room for an M: diskette image (at least LISA_MEDIA_MIN bytes, the host's memory only: nothing
+     * of it is written to a disk); unix_time the time now in Unix seconds (UTC), 0 if unknown, or no function.
+     * Counts: bytes the Lisa sent on Serial B while it was offered, bytes it was given, bytes lost (no card, a
+     * full ring, a tool holding the card), images put in the drive. The rest is the board's own. */
+    uint16_t serialb_fujinet;
+    uint8_t *media_mem;
+    uint32_t media_max;
+    uint32_t (*unix_time)(struct LisaMachine *m);
+    uint32_t serialb_in, serialb_out, serialb_dropped, media_mounts;
+    void (*serialb_chain)(struct LisaScc *scc, int channel, uint8_t byte);   /* the host's hook, for channel A */
+    uint32_t serialb_card_head, serialb_card_count;     /* the ring to the card */
+    uint32_t serialb_lisa_head, serialb_lisa_count;     /* the ring to the Lisa */
+    uint16_t serialb_offered;                           /* to_card_len given in this turn */
+    uint16_t serialb_room;                              /* to_lisa_room given in this turn */
+    uint8_t serialb_failed;                             /* the last start of the card failed, at serialb_failed_at */
+    uint8_t media_open;                                 /* an image is being received: media_got of media_total */
+    uint32_t media_got, media_total;
+    uint64_t serialb_now, serialb_due, serialb_failed_at;   /* lisaSerialTick's clock, in microseconds */
+    uint64_t serialb_rate_at;                           /* when the rate in force was last told, and what it was */
+    uint32_t serialb_baud;
+    uint8_t serialb_quiet;                              /* the ring to the Lisa was empty at the last look */
+    /* 16 December 2026, lisa.serialb=fast (below, lisaSerialTick): the host's, 1 for bytes to the Lisa as fast as it
+       takes them; the board's: the machine cycle before which the next may not go in */
+    uint8_t serialb_fast;
+    uint64_t serialb_fast_due;
+    uint64_t serialb_dtr_since;                         /* fast: since when bytes have waited for DTR, 0 if not */
+    uint8_t serialb_dtr_told;                           /* and that wait has been told */
+    uint8_t serialb_to_card[LISA_SERIALB_TO_CARD];
+    uint8_t serialb_to_lisa[LISA_SERIALB_TO_LISA];
     /* level 7: the host's time zone now, in minutes east of UTC, or LISA_ZONE_UNKNOWN; 0 for a host with none */
     int (*zone)(struct LisaMachine *m);
     /* level 13 (below, LISA_CALL_ZONE_RULE): the zone the Lisa chose. set 1: name ("Region/City", at most 31
@@ -567,6 +599,38 @@ int lisaGuestCopy(struct LisaMachine *m, uint32_t logical, void *buf, uint32_t l
  * has more to do). lisaCardStop: that card is ended and let go (a reset of the Lisa does the same). */
 void lisaCardIdle(struct LisaMachine *m, uint32_t ms);
 void lisaCardStop(struct LisaMachine *m);
+/* 15 December 2026: a FujiNet on Serial B, in software (lisacard.h, struct lisacard_serial). The owner asked for
+ * a FujiNet on the Lisa's Serial B that runs on the Pi: the host's own card (above) runs its FujiBus responder and
+ * HTTPS client, and the board is the wire. With serialb_fujinet 1, what the Lisa sends on channel B goes into a
+ * ring of LISA_SERIALB_TO_CARD bytes (the host's own transmit hook keeps channel A); the first byte starts the
+ * host's card if it is not running, as LisaTCP's call does, and asks for a turn at once. Each turn of that card
+ * (lisaCardIdle's and those LisaTCP's call drives) carries what waits for the card and the room in a ring of
+ * LISA_SERIALB_TO_LISA bytes for its answer, takes the answer, and serves the card's M: operation: an image of at
+ * most media_max bytes is collected in media_mem and, if it is a DiskCopy 4.2 image the Sony drive can use and no
+ * diskette is in, put in the drive (writable, in memory only); with media_max below LISA_MEDIA_MIN every image is
+ * refused (E_SIZE). While serialb_fujinet is 0 an op the card left is answered E_BUSY and not carried out. Bytes
+ * wait in either ring; the card is given a turn at every lisaCardIdle while it is taking what waits for it (or
+ * says it has more), and otherwise every LISA_LTCP_EVERY_MS. While a Lisa program holds the card itself
+ * (lisacard.h), Serial B's bytes are lost. lisaSerialTick, as often as lisaCardIdle or more, with the host's
+ * clock in microseconds: the ring's bytes into channel B's receiver at the rate the Lisa has set (lisa_scc.h,
+ * lisaSccCharUs; 9600 baud, 1042 us a character, if it has set none or one outside 300..57600), the k-th byte of a
+ * run no sooner than k characters' times after the first, as many as are due at each call, never into a full FIFO.
+ * The one exception: after a stall (a full FIFO, a host that did not look) up to 3 characters, the FIFO's depth, may
+ * arrive in one look. While the receiver is off (WR3 bit 0) the ring is emptied and its bytes counted lost, as on a wire (16 December 2026). */
+#define LISA_SERIALB_BYTE_US 1042u      /* ten bits at 9600 baud: the pace when the Lisa has set none */
+/* 16 December 2026: with serialb_fast 1 (lisa.serialb=fast, for emulation only: no FujiNet on a wire keeps up) the
+ * Lisa's rate is not kept. lisaRun itself puts the ring's bytes into channel B's receiver, one at a time, each at
+ * least LISA_SERIALB_FAST_CPU of the CPU's cycles after the last (in machine time, that over the speed: faster
+ * at a faster 68000), never into a full FIFO, never while the receiver is off, and never while the Lisa holds DTR
+ * off (WR5 bit 7: Lisa OS's receive handshake, its buffer nearly full); a byte that cannot go in waits.
+ * lisaSerialTick then does the rest of its work (the receiver off empties the ring) but paces nothing, and says
+ * once in the log when bytes have waited a second for DTR with the receiver on: a program that drives the SCC
+ * itself and never raises DTR gets nothing in fast mode (lisa.serialb=wire ignores DTR). */
+#define LISA_SERIALB_FAST_CPU 1000u
+#define LISA_MEDIA_MIN (1024u * 1024u)  /* what media_max should be: the card's largest image (FUJI_MEDIA_MAX) */
+void lisaSerialTick(struct LisaMachine *m, uint64_t micros);
+/* 17 December 2026: a character's time on Serial B in microseconds, from channel B as the Lisa has set it (below) */
+uint32_t lisaSerialByteUs(const struct LisaMachine *m);
 /* 14 December 2026: a larger screen than a Lisa had. The owner: "Let's try the larger desktop". The Lisa's
  * video is its state ROM's 720 by 364 and nothing else, at one of 64 places 32 KiB apart; a larger screen is
  * memory the video cannot count through, so it is Aurora68's alone, and a kernel built for it (the rules of

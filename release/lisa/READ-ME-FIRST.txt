@@ -406,6 +406,11 @@ Options (cmdline.txt, one line, words separated by spaces)
                             lisa.cpu=68020-strict is the chip as it is (Lisa OS stops).
   lisa.vsrom=on             use the video state ROM (341-0229) if it is on the card: see Known
                             limits
+  lisa.serialb=off          Serial B as before, for SLIP or a cable; lisa.serialb=fujinet is the
+                            FujiNet in software (see "A FujiNet on Serial B"), the default when
+                            lisa-net.a68 is on the card and lisa.native is not off;
+                            lisa.serialb=fast is that FujiNet as fast as the Lisa takes its
+                            bytes (off by default; wire is the same as fujinet)
   bt=off wifi=off           Bluetooth and WiFi are not used by the Lisa mode unless the remote
                             control is on (next)
   remote=on remote.token=WORD   the remote control (see "From another computer"): WORD is a
@@ -455,6 +460,34 @@ share wants them. Select a file and choose Copy to the Lisa (Apple-L); Copy from
 and back; anything else is copied as it is. Lagoon needs a lisa-net.a68 built with Lagoon
 (github.com/farsonic/Lagoon, GPL-2.0): make -f Makefile.lisa arm AURORA68=... LAGOON=...
 in Riptide. docs/28-lisa.md, section 51, tells how it works.
+
+A FujiNet on Serial B
+---------------------
+New on 15 December 2026, and tried on a Raspberry Pi 3 over WiFi. With lisa-net.a68 on the card
+(as above), Serial B has a FujiNet on its other end, in software on the Pi: Lisa Store browses its
+catalog and mounts a program's diskette, and LisaFuji and the other FujiNet programs find it, with
+no board on the serial port. It starts with the first byte a program sends on Serial B, which may
+stand the Lisa still for a moment the first time; a program's first request may wait up to ten
+seconds while the Pi joins the network. It costs nothing while no program talks on Serial B.
+  - Bytes reach the Lisa at the rate the program sets for Serial B (Lisa Store 19200 baud, LisaFuji
+    9600), or 9600 until it sets one, so downloads go as fast as the program asks.
+  - lisa.serialb=fast in cmdline.txt (new on 16 December 2026, off by default): the bytes reach
+    the Lisa as fast as it takes them instead, about 4,900 a second at the Lisa's own speed (some
+    2.5 times Lisa Store's 19200 baud and 5 times LisaFuji's 9600), more with a faster lisa.speed=.
+    Nothing is lost or reordered. It is for emulation only: a FujiNet on a real serial cable
+    cannot go faster than the baud rate, so a program that works this way may still be slow on a
+    real Lisa. Tried on a PC only so far. Fast mode waits while the Lisa holds DTR off (Lisa OS
+    keeps it on, but for a moment when its buffer is nearly full); a program that drives the
+    serial chip itself and never raises DTR receives nothing in fast mode: use lisa.serialb=wire
+    for it.
+  - SLIP on Serial B (Aurora68 Network's serial command) wants lisa.serialb=off in cmdline.txt.
+  - A diskette mounted this way is in memory only: nothing is written to the card, and what the
+    Lisa writes to it is lost when it is ejected or the Pi restarts.
+  - Mounting needs an empty drive. If the card's own disk images are in the drive, eject the one
+    in it first and mount within about two seconds, before the next one goes in by itself. After a
+    mounted diskette is ejected, the card's disk images stay out until the next start.
+  - Lagoon stops the FujiNet while it is open; it comes back by itself afterwards.
+docs/28-lisa.md, section 85, tells how it works.
 
 On a real Lisa
 --------------
@@ -541,8 +574,8 @@ Known limits
   - Floppies are written back to the card only with lisa.floppywrite=card (the ProFile and up to
     seven disk images). Tried with what Lisa OS writes when it mounts a disk; initialising a blank
     disk and saving documents to one have not been tried on the Pi's kernel yet.
-  - MacWorks, the Lisa's serial ports, the parallel printer and sound are not there yet; the
-    speaker is silent.
+  - MacWorks, the Lisa's serial ports (other than Serial B's FujiNet, above), the parallel
+    printer and sound are not there yet; the speaker is silent.
 
 Starting over
 -------------

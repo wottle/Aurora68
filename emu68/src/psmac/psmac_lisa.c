@@ -36,6 +36,10 @@
  * Macintosh. With remote=on core 3 runs Aurora68's network and the remote control beside its other work; the
  * Lisa's picture, its state and its disk images are served from here (the section "the remote control" below),
  * and the remote's clicks and keys go in through the COPS like a person's.
+ *
+ * 15 December 2026: Serial B's FujiNet (lisa.serialb=, the section "Serial B" below), for Lisa Store and LisaFuji
+ * with no board on Serial B: the card's program (lisa-net.a68) answers FujiBus there, and a diskette it mounts
+ * (M:) goes into the drive from memory.
  */
 #include <stdint.h>
 
@@ -428,6 +432,8 @@ static volatile int floppy_manual;      /* the remote control has asked about fl
 static volatile int32_t floppy_asked = -1;  /* the disk the remote control asked for, -1 none */
 static volatile int32_t floppy_held = -1;   /* the disk whose image the remote control is replacing, -1 none */
 static int floppy_save;                 /* lisa.floppywrite=card: what Lisa OS writes to a disk goes to its image */
+static int floppy_fujinet;              /* the FujiNet's diskette (M:, in media_mem) is in the drive */
+static int floppy_left;                 /* it came out: the drive is the FujiNet's, no disk of the card's goes in */
 static uint32_t floppy_written_back;
 static uint32_t floppy_failed;
 
@@ -736,7 +742,10 @@ static void cardParameterMemory(struct LisaMachine *m)
     memcpy(pm_seen, pm_saved, LISA_PM_SIZE);
 }
 
-/* Core 0, between slices: a disk goes in at the start and two seconds after each eject, the next in turn */
+/* Core 0, between slices: a disk goes in at the start and two seconds after each eject, the next in turn.
+ * 15 December 2026: not after the FujiNet's diskette (M:) comes out. The FujiNet mounts into an empty drive, so
+ * a disk of the card's would take the place the user is about to mount the next one into; the drive is left to
+ * the FujiNet from then on, and only the remote control (which asks for a disk by name) puts one of the card's in. */
 static void floppyService(void)
 {
     struct LisaSony *drive = &machine->fdc.drive;
@@ -744,7 +753,23 @@ static void floppyService(void)
     if (__atomic_load_n(&floppy_count, __ATOMIC_ACQUIRE) == 0 || !machine->fdc.have_prom) {
         return;
     }
+    if (drive->inserted && machine->media_mem != 0 && drive->data >= machine->media_mem &&
+            drive->data < machine->media_mem + machine->media_max) {
+        if (floppy_in >= 0) {           /* the card's disk went out and the FujiNet's came in between two looks */
+            kprintf("[LISA] %s ejected\n", floppies[floppy_in].name);
+            floppy_in = -1;
+        }
+        floppy_fujinet = 1;
+        return;
+    }
     if (drive->inserted) {
+        return;
+    }
+    if (floppy_fujinet) {
+        floppy_fujinet = 0;
+        floppy_left = 1;
+        kprintf("[LISA] the FujiNet's diskette ejected: the drive is left to the FujiNet (no disk of the card's "
+                "goes in by itself until the next start)\n");
         return;
     }
     if (floppy_in >= 0) {
@@ -754,6 +779,9 @@ static void floppyService(void)
         return;
     }
     if (floppy_out_at != 0 && psmac_counter() - floppy_out_at < counterFrequency() * FLOPPY_GAP_MS / 1000) {
+        return;
+    }
+    if (floppy_left && !floppy_manual) {
         return;
     }
     if (floppy_manual) {
@@ -1851,10 +1879,11 @@ static uint32_t ntp_seen;                   /* core 3: answers taken */
 static uint64_t ntp_next;                   /* core 3: when to ask again */
 static uint32_t ntp_taken;                  /* core 0 */
 static volatile int64_t ntp_local;          /* local seconds from 1970 at the counter's ntp_at */
+static volatile int64_t ntp_utc;            /* and UTC's, for Serial B's FujiNet (serialbTime) */
 static volatile uint64_t ntp_at;
 static volatile int ntp_summer;
-static int64_t ntp_utc;                     /* core 3: the network's time at ntp_at, UTC */
 static uint32_t ntp_zone_seen;              /* core 3: the zone chosen on the Lisa last taken (zone_seq) */
+static volatile uint32_t ntp_lock;          /* odd while core 3 writes the four above (ntpRead) */
 static char ntp_from[72];
 
 static void zoneText(char *out, int32_t east)
@@ -1968,11 +1997,32 @@ static void ntpService(void)
         ntp_from[k] = from[k];
     }
     ntp_from[k] = 0;
+    __atomic_store_n(&ntp_lock, ntp_lock + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     ntp_local = utc + east;
     ntp_utc = utc;
     ntp_at = at;
     ntp_summer = summer;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&ntp_lock, ntp_lock + 1, __ATOMIC_RELAXED);
     __atomic_store_n(&ntp_seq, seq, __ATOMIC_RELEASE);
+}
+
+/* Core 0: the network time's values as core 3 last wrote them, never half of one answer and half of the next (a
+   seqlock: read again while ntp_lock is odd or changed during the read) */
+static void ntpRead(int64_t *local, int64_t *utc, uint64_t *at, int *summer)
+{
+    uint32_t before, after;
+
+    do {
+        before = __atomic_load_n(&ntp_lock, __ATOMIC_ACQUIRE);
+        *local = ntp_local;
+        *utc = ntp_utc;
+        *at = ntp_at;
+        *summer = ntp_summer;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        after = __atomic_load_n(&ntp_lock, __ATOMIC_RELAXED);
+    } while ((before & 1) != 0 || before != after);
 }
 
 /* Core 0, from clockService: a new network time becomes the real time */
@@ -1986,8 +2036,13 @@ static void ntpTake(void)
         return;
     }
     ntp_taken = seq;
+    int64_t local, utc;
+    uint64_t at;
+    int summer;
+
+    ntpRead(&local, &utc, &at, &summer);
     uint64_t now = psmac_counter();
-    int64_t local = ntp_local + (int64_t)((now - ntp_at) / counterFrequency());
+    local += (int64_t)((now - at) / counterFrequency());
 
     lisaDateFormat(local, text);
     text[19] = 0;
@@ -2006,11 +2061,88 @@ static void ntpTake(void)
         int64_t moved = local - before;
 
         kprintf("[LISA] clock: %s from the network (%s), %s%s; the clock moved %s%lld s\n", text, ntp_from,
-                ntp_zone_text, ntp_summer ? ", summer time" : "", moved >= 0 ? "+" : "", (long long)moved);
+                ntp_zone_text, summer ? ", summer time" : "", moved >= 0 ? "+" : "", (long long)moved);
     } else {
         kprintf("[LISA] clock: %s from the network (%s), %s%s\n", text, ntp_from, ntp_zone_text,
-                ntp_summer ? ", summer time" : "");
+                summer ? ", summer time" : "");
     }
+}
+
+/* ---------------- Serial B ----------------
+ * 15 December 2026. The owner asked that Lisa Store and LisaFuji, which talk FujiBus on Serial B to a FujiNet,
+ * work with nothing on Serial B but the Pi. The card's program (lisa-net.a68, Riptide's) answers as a FujiNet; the
+ * board moves Serial B's bytes to and from it through the host's own card (lisa_board.h, lisaSerialTick) and puts
+ * a diskette it mounts (M:) into the drive from media_mem, in memory only. lisa.serialb=fujinet (the default when
+ * lisa-net.a68 is on the card and lisa.native is not off) or off (for SLIP on Serial B, docs/28-lisa.md section
+ * 56). The card starts with the Lisa's first byte on Serial B; while no program talks there it costs nothing.
+ * 16 December 2026, the owner: "I think it will make the experience on my emulation machines better". lisa.serialb=fast
+ * is the FujiNet with its bytes to the Lisa as fast as the Lisa takes them, not at the baud rate it set (lisa_board.h,
+ * LISA_SERIALB_FAST_CPU; emulation only: a FujiNet on a wire would not keep up); lisa.serialb=wire is fujinet. */
+static uint8_t *media_buffer;               /* the M: diskette's memory, LISA_MEDIA_MIN bytes */
+
+/* Core 0: Unix seconds UTC from the network time, 0 until there is one (the card then keeps its own) */
+static uint32_t serialbTime(struct LisaMachine *m)
+{
+    (void)m;
+    if (__atomic_load_n(&ntp_seq, __ATOMIC_ACQUIRE) == 0) {
+        return 0;
+    }
+    int64_t local, utc;
+    uint64_t at;
+    int summer;
+
+    ntpRead(&local, &utc, &at, &summer);
+    int64_t t = utc + (int64_t)((psmac_counter() - at) / counterFrequency());
+
+    return t > 0 && t <= 0xffffffffll ? (uint32_t)t : 0;
+}
+
+/* Core 0: the counter in microseconds, lisaSerialTick's clock (in two parts: the product would overflow) */
+static uint64_t serialbMicros(uint64_t frequency)
+{
+    uint64_t now = psmac_counter();
+
+    return now / frequency * 1000000u + now % frequency * 1000000u / frequency;
+}
+
+static void serialbStart(struct LisaMachine *m)
+{
+    const char *option = psmac_option("lisa.serialb");
+    int fast = 0;
+
+    if (option != 0 && !textEqual(option, "fujinet") && !textEqual(option, "wire") && !textEqual(option, "fast") &&
+            !textEqual(option, "off")) {
+        kprintf("[LISA] lisa.serialb=%s is not fujinet, wire, fast or off: as if not given\n", option);
+        option = 0;
+    }
+    fast = option != 0 && textEqual(option, "fast");
+    if (option != 0 && textEqual(option, "off")) {
+        kprintf("[LISA] Serial B: off\n");
+        return;
+    }
+    if (net_program == 0 || !m->host_native || !(m->host_card & LISA_CARD_PROGRAM)) {
+        if (option != 0) {
+            kprintf("[LISA] lisa.serialb=%s needs lisa-net.a68 on the card and native calls (lisa.native not "
+                    "off)\n", option);
+        }
+        kprintf("[LISA] Serial B: off\n");
+        return;
+    }
+    uintptr_t base = carve(LISA_MEDIA_MIN);
+
+    if (base == 0) {
+        kprintf("[LISA] Serial B: no memory for the FujiNet's diskettes\n");
+        kprintf("[LISA] Serial B: off\n");
+        return;
+    }
+    media_buffer = (uint8_t *)(KERNEL_ALIAS + base);
+    m->media_mem = media_buffer;
+    m->media_max = LISA_MEDIA_MIN;
+    m->unix_time = serialbTime;
+    m->serialb_fujinet = 1;
+    m->serialb_fast = (uint8_t)fast;
+    kprintf("[LISA] Serial B: FujiNet (lisa-net.a68)%s\n",
+            fast ? ", fast (lisa.serialb=fast: as fast as the Lisa takes its bytes)" : "");
 }
 
 static void nativeStart(struct LisaMachine *m, uintptr_t ram_physical, uint32_t ram_bytes)
@@ -2396,6 +2528,8 @@ static void run(void)
         }
         lisaRun(machine, SLICE_CYCLES);
         lisaCardIdle(machine, (uint32_t)(psmac_counter() * 1000 / frequency));     /* LisaTCP's card, between calls */
+        lisaSerialTick(machine, serialbMicros(frequency));      /* Serial B's FujiNet: the bytes due at the rate the Lisa set
+                                                                   (lisa.serialb=fast: lisaRun put them in) */
         floppyService();
         clockService();
 
@@ -3646,12 +3780,24 @@ void psmac_lisa_core2(void)
     if (profile_handle >= 0 || floppy_count != 0) {
         int32_t in = floppy_in;
         kprintf("[LISA] disks: %s in the drive | ProFile %u blocks read, %u written, %u sectors to the card%s | "
-                "parameter memory saved %u times\n", in >= 0 ? floppies[in].name : "nothing",
+                "parameter memory saved %u times\n", in >= 0 ? floppies[in].name :
+                floppy_fujinet ? "the FujiNet's diskette" : "nothing",
                 machine->profile.reads, machine->profile.writes, profile_written_back,
                 profile_failed ? " (the card refused some)" : "", pm_saves);
         if (floppy_save) {
             kprintf("[LISA] floppies: %u sectors of their images to the card%s\n", floppy_written_back,
                     floppy_failed ? " (the card refused some)" : "");
+        }
+    }
+    if (machine->serialb_fujinet) {
+        static uint32_t told_in, told_out;
+        uint32_t from_lisa = machine->serialb_in, to_lisa = machine->serialb_out;
+
+        if (from_lisa != told_in || to_lisa != told_out) {
+            kprintf("[LISA] Serial B's FujiNet: %u bytes from the Lisa, %u to it, %u lost; %u diskettes mounted\n",
+                    from_lisa, to_lisa, machine->serialb_dropped, machine->media_mounts);
+            told_in = from_lisa;
+            told_out = to_lisa;
         }
     }
     last_cycles = cycles;
@@ -3899,6 +4045,7 @@ int psmac_lisa_boot(void *image, uint32_t size)
         }
     }
     nativeStart(machine, base, ram_bytes);
+    serialbStart(machine);
     machine->speed_wanted = speed_wanted;
     lisaReset(machine);
     psmac_boot_mark("the Lisa's first instruction");
