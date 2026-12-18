@@ -187,6 +187,10 @@ static int desk_tall;                       /* its pixels the Lisa's shape, not 
 static uint32_t view_w = LISA_W;            /* what the Lisa shows now */
 static uint32_t view_h = LISA_H;
 static uint32_t view_bytes = ROW_BYTES;     /* a line of it */
+/* what core 0's loop is doing, for the heartbeat (18 December 2026: the Pi 4's Lisa stopped at 238 s with its clock at +0 ms a second
+ * and nothing to say whether the Lisa had turned itself off or the loop slept for good): 1 running the 68000, 2 sleeping until
+ * real time catches up, 3 the Lisa is off (the power switch), 0 not yet */
+static volatile uint32_t loop_state;
 static int view_filter;                     /* lisa.vfilter=on: the stretched rows are averages (below, renderRow) */
 static int view_tall = 1;                   /* the Lisa's own tall pixels: three rows for two */
 static uint8_t shown[VIEW_BYTES_MAX];
@@ -2375,9 +2379,11 @@ static void run(void)
                     psmac_pi_restart("the Lisa turned itself off (lisa.off=restart), the card still busy after 10 s");
                 }
             }
+            loop_state = 3;
             __asm__ volatile("wfe");
             continue;
         }
+        loop_state = 1;
         if (speed != machine->speed16) {
             lisaSetSpeed(machine, speed);
             speed_running = speed;
@@ -2398,6 +2404,7 @@ static void run(void)
         uint64_t now = psmac_counter();
         if (now < target) {
             uint64_t before = now;
+            loop_state = 2;
             while (now < target && now >= before) {
                 __asm__ volatile("wfe");
                 now = psmac_counter();
@@ -3590,9 +3597,10 @@ void psmac_lisa_core2(void)
     }
     uint64_t cycles = machine->cycles;
     kprintf("[LISA] heartbeat: %u s of Lisa time (+%u ms a second), PC %06x, the processor at %u/16, busy %u %%, "
-            "%u ms lost | %u keys, %u mouse moves, %u dropped | %u frames\n",
+            "%u ms lost | %u keys, %u mouse moves, %u dropped | %u frames | loop %s\n",
             (uint32_t)(cycles / LISA_CPU_HZ), (uint32_t)((cycles - last_cycles) * 1000 / LISA_CPU_HZ / HEARTBEAT_SECONDS),
-            lisaCpuPc(), speed_running, busy_percent, (uint32_t)lost_ms, keys_given, mouse_given, dropped, frames);
+            lisaCpuPc(), speed_running, busy_percent, (uint32_t)lost_ms, keys_given, mouse_given, dropped, frames,
+            loop_state == 1 ? "running" : loop_state == 2 ? "sleeping until real time" : loop_state == 3 ? "OFF (the Lisa's power is off)" : "not started");
     if (profile_handle >= 0 || floppy_count != 0) {
         int32_t in = floppy_in;
         kprintf("[LISA] disks: %s in the drive | ProFile %u blocks read, %u written, %u sectors to the card%s | "
