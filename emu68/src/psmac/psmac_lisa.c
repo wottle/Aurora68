@@ -3575,6 +3575,45 @@ void psmac_lisa_core1(void)
     psmac_usb_core1();
 }
 
+#ifdef PSMAC_PI4_LED
+/* A debugging aid for a Pi 4 that stops with no serial cable (18 December 2026): core 2, which survives many hangs, pulses the ACT
+ * LED once a second per count: 1 everything moves, +1 the Lisa's own clock is standing still, +2 core 1 (USB) is, +4 core 3 (the
+ * picture, the input, the card) is. An LED that stops changing means core 2 has stopped as well. */
+extern volatile uint32_t frf_xhci_loops;
+extern void psmac_led_level(int on);
+static void ledWatch(uint64_t now, uint64_t frequency)
+{
+    static uint64_t sampled, c0_before;
+    static uint32_t c1_before, c3_before;
+    static unsigned pulses = 1;
+    static int lit = -1;
+
+    if (!__atomic_load_n(&services_ready, __ATOMIC_ACQUIRE) || machine == 0) {
+        return;
+    }
+    if (sampled == 0 || now - sampled >= frequency) {
+        uint64_t c0 = machine->cycles;
+        uint32_t c1 = frf_xhci_loops, c3 = frames;
+        int s0 = sampled != 0 && c0 == c0_before && machine->cops.power;
+        int s1 = c1_before != 0 && c1 == c1_before;
+        int s3 = sampled != 0 && c3 == c3_before;
+
+        pulses = 1 + (s0 ? 1 : 0) + (s1 ? 2 : 0) + (s3 ? 4 : 0);
+        c0_before = c0;
+        c1_before = c1;
+        c3_before = c3;
+        sampled = now;
+    }
+    uint32_t phase = (uint32_t)(now * 1000 / frequency % 3000);
+    int want = phase < pulses * 300 && phase % 300 < 120;
+
+    if (want != lit) {
+        lit = want;
+        psmac_led_level(want);
+    }
+}
+#endif
+
 /* Core 2, one turn of its loop (psmac_bus.c sends the serial log between turns): the heartbeat */
 void psmac_lisa_core2(void)
 {
@@ -3583,6 +3622,9 @@ void psmac_lisa_core2(void)
     uint64_t now = psmac_counter();
     uint64_t frequency = counterFrequency();
 
+#ifdef PSMAC_PI4_LED
+    ledWatch(now, frequency);
+#endif
     psmac_native_watch();       /* stops a native ARM call that runs past lisa.native.limit (psmac_native.c) */
     if (now < next) {
         __asm__ volatile("yield");

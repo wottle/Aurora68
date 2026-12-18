@@ -1031,6 +1031,7 @@ static void ready(void)
 }
 
 extern void alice_net_poll(void);
+volatile uint32_t frf_xhci_loops;                /* core 1's main loop turns: psmac_lisa.c's LED watch reads it */
 void __attribute__((noreturn)) frf_xhci_main(void)
 {
 #ifdef PSMAC
@@ -1075,6 +1076,7 @@ void __attribute__((noreturn)) frf_xhci_main(void)
     uint64_t next_hub = now_ticks();
     for (;;) {
         struct evt e;
+        frf_xhci_loops++;
         while (evt_get(&e)) {
             int type = (int)((e.ctl >> 10) & 63u);
             if (type == 32) on_transfer(&e);

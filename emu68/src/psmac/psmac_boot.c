@@ -99,6 +99,7 @@ static void led_set(int on)
     if ((sel & (7u << 6)) != (1u << 6)) led_w(0x10, (sel & ~(7u << 6)) | (1u << 6));
     led_w(on ? 0x20 : 0x2c, 1u << 10);                  /* GPSET1 / GPCLR1, bit 10 = GPIO 42 */
 }
+void psmac_led_level(int on) { led_set(on); }
 void psmac_led_peripherals(void) { led_gpio = (volatile uint32_t *)(PSMAC_PERIPH_HI + 0x200000ull); }
 static void led_stage_blink(void)
 {
