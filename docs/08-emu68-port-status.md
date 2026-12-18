@@ -9175,7 +9175,15 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      Pi from Linux, was not Aurora68's: the first DNS server DHCP gives **answers from another address than the one it was asked on** (a host with two addresses), so a
      resolver whose UDP socket is connected (glibc's, and Riptide's) drops the reply and waits out its timeout. Linux on the same Pi took a flat 5.0 s
      for every lookup (even example.org) and then used the second server, 8.8.8.8; Riptide's lookup, which asks for IPv4 and IPv6, takes about four
-     times that. With a different server first, a lookup took 3 to 38 ms. *Not yet measured: the fetches after the DNS is put right.*
+     times that. With a different server first, a lookup took 3 to 38 ms. *After the owner put the DNS right* (the server now answers from the address it
+     was asked on), a fetch took 0.25 s (`fujinet.online`, OPEN to HTTP done: the Lisa Fuji app's news came back), where it had taken 20 s.
+   - *And then the catalog could not be fetched.* The owner's DNS server also holds a local record that answers the catalog's host name with its own
+     private LAN address. The card's HTTP client drops every address that is local or private (`local_refused()` in Riptide's `fuji_http.c`, on purpose:
+     the production card never reaches a private address, so that a URL the Lisa names cannot be used to reach the LAN), so nothing was left to
+     connect to: `fuji_http: failed: no address for the name`, in 20 to 400 ms, and Lisa Store's "The catalog could not be fetched". Before the DNS
+     was put right the broken first server was skipped and the second, a public one, gave the public address, which is why it had worked, slowly.
+     The way out is on the network (the local record answers a name that is also public, so let it resolve publicly on this Pi's network); a card
+     built with `FUJI_ALLOW_LOCAL` would fetch from the LAN but is the test build, which is not what the Pi runs.
    - *`lisa.serialb=fast` is in force* (`Serial B: FujiNet (lisa-net.a68), fast`) and was not the limit: the whole session moved about 6 KB to the Lisa
      and 1 KB from it in a minute.
    - *Not done:* WiFi on a Pi 3 with this firmware path (the Pi 3B and 3B+ were not run with WiFi on in these sessions), Bluetooth, the FujiNet's `M:`
