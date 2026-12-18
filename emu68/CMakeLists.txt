@@ -395,6 +395,8 @@ if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
                     src/alice/bt/bt_pi.c
                     src/alice/bt/bthost.c
                     src/psmac/psmac_usb.c
+                    src/psmac/psmac_xhci.c
+                    src/alice/xhci/frf_xhci.c
                     src/psmac/psmac_usbnet.c
                     src/psmac/psmac_usbdisk.c
                     src/psmac/psmac_fatfs.c
