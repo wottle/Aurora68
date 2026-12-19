@@ -9188,6 +9188,27 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      and 1 KB from it in a minute.
    - *Not done:* WiFi on a Pi 3 with this firmware path (the Pi 3B and 3B+ were not run with WiFi on in these sessions), Bluetooth, the FujiNet's `M:`
      diskettes on a Pi 4, and a measurement after the DNS fix.
+   - *The 20 seconds that were not DNS (19 December 2026), and what was.* With Lisa Store 1.6 on the Pi 4B over the WiFi (a mesh of five access points), the
+     first fetches of a session took 0.2 to 1.5 s and some of the later ones took 20.2 to 20.3 s, always that, with the Lisa running normally; the version
+     check at the store's start was the one most often slow. *Found with timing lines in the card (`fuji_http.c`):* the lookup is instant (the answer is
+     cached for minutes), and the card puts IPv6 first once it thinks IPv6 is usable (`rt_he_v6_usable()`). The first IPv6 address failed after 1019 ms
+     (error 65), the second timed out after the 10 s the card gave every address (`FH_CONN_MS`), and the IPv4 address then connected at once: 11 s;
+     with both IPv6 addresses timing out, 20 s. Later fetches connected to the same IPv6 address in 8 to 20 ms, so IPv6 did not work for the first
+     seconds and then did. *Why it does not work at first is not known* (neighbour discovery of the router on the WiFi is the guess; the log has nothing
+     on it). A LAN `ping6` run after that time was fast, which is why it first looked like IPv6 was fine. LisaEm (the Mac's own networking) and a real
+     FujiNet (lwIP, believed IPv4-only, not checked) never show it. *The fix* (Riptide, `src/lisa/fuji_http.c`): an IPv6 address gets `FH_CONN6_MS` (1.5 s),
+     and the addresses are tried interleaved (v6, v4, v6, v4), so one dead family costs at most 1.5 s. On the Pi the same case then took 1.25 s
+     (`that connection failed after 1013 ms (error 65)`), and 9 fetches in a session took 0.15 to 1.39 s.
+     *What it was not, though each was found and looked like it for a while:* (1) the Lisa's clock stopping, a separate fault (item 200, `docs/28`: use a
+     fixed speed, not MAX); (2) DNS: the DHCP lease's list (AdGuard 192.168.0.16 first, 8.8.8.8 second), AdGuard's rate limit (its default 20 a second per
+     client dropped every 11th query from a client asking quickly; 0 of 1800 lost after raising it) and AdGuard running in a Docker bridge network
+     (every client appeared as 172.30.x.x, host networking fixed that), and the NAS's three ports on one network with a /24 route on eth2 and /16 on
+     eth0 and eth1 (replies leave by eth2): all real, none the cause; (3) `remote.wifi=own`, `eth=on` (the card then used the wired port and was fast,
+     but IPv6 may simply have been usable at once there) and `lisa.dns=` (below): each looked like a fix in one session and was not shown to be one.
+     *`lisa.dns=A.B.C.D`* (new, kept): puts that name server first in the card's list, ahead of the lease's (the kernel writes it into the Serial B
+     block as `host_dns`, `struct lisacard_serial` is 3108 bytes now; the card calls the new `rt_dns_prefer_server`, Riptide's resolv.c). It works, and it
+     does not touch the IPv6 delay.
+     *Not done:* why IPv6 is late on the WiFi, a card with the lease's DNS on the Pi 3, and the real FujiNet's behaviour.
 
 200. **Stalls on the Pi 4B, and what now reports them (18 December 2026, branches `pi4`, `pi4-fujinet`, `lisa-button`).** The owner saw the Lisa stop
    several times on 18 December. Two kinds were told apart. (1) Cores 1 and 3 stopped with core 0 running (an LED report of 7): core 1's USB loop was
