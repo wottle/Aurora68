@@ -179,6 +179,7 @@ struct LisaMachine {
      * Counts: bytes the Lisa sent on Serial B while it was offered, bytes it was given, bytes lost (no card, a
      * full ring, a tool holding the card), images put in the drive. The rest is the board's own. */
     uint16_t serialb_fujinet;
+    uint32_t dns_server;            /* the host's lisa.dns=: a name server for the card to ask first (IPv4, host order), or 0 */
     uint8_t *media_mem;
     uint32_t media_max;
     uint32_t (*unix_time)(struct LisaMachine *m);

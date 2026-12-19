@@ -339,6 +339,18 @@ card would. Above 1× instructions no longer wait for the video's memory slots.
 - **MAX.** Once a second the speed rises by an eighth while core 0 has more than 15 % to spare. It falls while Lisa time
   is being lost, between 1× and 64×.
 - **At the start.** `lisa.speed=1|2|4|8|max` in `cmdline.txt` sets the speed.
+- **`lisa.dns=A.B.C.D`** (19 December 2026): the name server the FujiNet's card asks first, before the ones DHCP gives. For a network whose
+  DHCP cannot give one device another server, or whose local server does not answer the Pi (docs/08 item 199). Needs the kernel and
+  `lisa-net.a68` of that day or later (the card of an older kernel ignores it).
+- **Do not use MAX on a Pi 4B (19 December 2026).** The Lisa's own clock stops (`+0 ms a second`, `loop sleeping until real time`,
+  the wake count no longer rising) for 10 to 50 seconds and then starts again by itself, at 212 to 238 s of Lisa time, with
+  the processor speed changing every second. The Pi does not answer ping or the remote while it lasts. It looked like a hang,
+  and like a slow Lisa Store (the click is answered when the Lisa wakes). Seen three times on 19 December with MAX
+  (and twice on the 18th, item 200), not in the sessions at a fixed 8x (about ten minutes each on the 18th; after the
+  change on the 19th about four minutes, a short run). The cause is not known (docs/08 item 200). Use a fixed speed:
+  `lisa.speed=8`. On 19 December the remote's `/state` said `"speed": "max"` with `lisa.speed=4` in `cmdline.txt`, and
+  the log shows `lisa-speed.txt` written to the card when the speed was changed; whether that file overrides
+  `cmdline.txt` was not checked.
 - **The memory and the ProFile** have speeds of their own since 14 December 2026, for a Lisa as slow as a Lisa
   or a fast processor on a Lisa's own memory: section 36.
 

@@ -2146,6 +2146,28 @@ static void serialbStart(struct LisaMachine *m)
     m->unix_time = serialbTime;
     m->serialb_fujinet = 1;
     m->serialb_fast = (uint8_t)fast;
+    m->dns_server = 0;
+    const char *dns = psmac_option("lisa.dns");
+    if (dns != 0) {
+        uint32_t a = 0, part = 0, dots = 0, digits = 0;
+        const char *c = dns;
+        int ok = 1;
+        for (;; c++) {
+            if (*c >= '0' && *c <= '9') { part = part * 10 + (uint32_t)(*c - '0'); digits++; if (part > 255 || digits > 3) ok = 0; }
+            else if (*c == '.' || *c == 0) {
+                if (digits == 0) ok = 0;
+                a = (a << 8) | part; part = 0; digits = 0;
+                if (*c == 0) break;
+                dots++;
+            } else { ok = 0; break; }
+        }
+        if (ok && dots == 3 && a != 0) {
+            m->dns_server = a;
+            kprintf("[LISA] lisa.dns=%s: the FujiNet's card asks this name server first\n", dns);
+        } else {
+            kprintf("[LISA] lisa.dns=%s is not an IPv4 address: as if not given\n", dns);
+        }
+    }
     kprintf("[LISA] Serial B: FujiNet (lisa-net.a68)%s\n",
             fast ? ", fast (lisa.serialb=fast: as fast as the Lisa takes its bytes)" : "");
 }

@@ -1385,6 +1385,7 @@ static void serialBefore(struct LisaMachine *m)
     blockWord(s + SB(to_card_len), n);
     blockWord(s + SB(to_lisa_room), room);
     blockPutLong(s + SB(host_time), m->serialb_fujinet && m->unix_time != 0 ? m->unix_time(m) : 0);
+    blockPutLong(s + SB(host_dns), m->serialb_fujinet ? m->dns_server : 0);
     /* the card's counts, so that a turn in which it does not get to them reads as nothing taken and nothing
        given; media_seq, media_op, media_len, media_total and media[] stay as the card left them */
     blockWord(s + SB(to_card_taken), 0);
