@@ -1,0 +1,31 @@
+; SPDX-License-Identifier: MPL-2.0
+;
+; a68bg.text - the two calls LisaGraph's colour rules use (tools/lisa/edits/colour-graph.edits), assembled and
+; linked with LisaGraph by tools/lisa/lisa-graph.sh (docs/28-lisa.md, section 86).
+;
+; Backstory (16 December 2026). LisaGraph has no assembly file of its own, so the probe and the information call
+; that the Desktop Manager's colour icons put into its ASM file (tools/lisa/edits/colour-icons.edits) come to
+; LisaGraph as this file, the same instructions as tools/lisa/a68info/a68call.asm under names of their own. They
+; name no segment, so the Linker puts them in LisaGraph's blank segment, beside SetBackColor.
+;
+;       FUNCTION A68BgThere: INTEGER; EXTERNAL;   1 on Aurora68, 0 on any other machine
+;       FUNCTION A68BgCall(reg, value: INTEGER): INTEGER; EXTERNAL;
+;
+     .FUNC A68BgThere,0
+     MOVE.L    #$4136383F,D0  ; 'A68?'
+     .WORD     $C140          ; EXG D0,D0: Aurora68 leaves 'A68!'
+     SUB.L     #$41363821,D0
+     SEQ       D0
+     AND.W     #1,D0
+     MOVE.W    D0,4(SP)
+     RTS
+
+     .FUNC A68BgCall,2
+     MOVE.L    (SP)+,A0       ; where to return to
+     MOVE.W    (SP)+,D1       ; value
+     MOVE.W    (SP)+,D0       ; reg
+     .WORD     $71A6          ; the information call
+     MOVE.W    D0,(SP)        ; the function's result
+     JMP       (A0)
+
+     .END

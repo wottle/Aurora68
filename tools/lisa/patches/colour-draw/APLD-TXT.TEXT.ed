@@ -1,0 +1,3 @@
+989a
+           IF A68LdOn = 6868 THEN fPattern := fillPats[inf.flPat];     { Aurora68: docs/28 section 87 }
+.

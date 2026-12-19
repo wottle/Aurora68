@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# colour-draw.edits - LisaDraw (APPS/APLD) that shows its shapes, lines and text on Aurora68's screen in the colours
+# its Color menus give them, as Apple's colour printing drew them on paper (docs/28-lisa.md, section 87): rules for
+# tools/lisa/lisaedit.py, taken by tools/lisa/lisa-draw.sh. The lines the rules are placed by are known only by
+# their line numbers and hashes; the new lines are ours.
+#
+# Backstory (17 December 2026). After LisaGraph (colour-graph.edits) the owner was asked "LisaDraw is the next
+# candidate: it keeps colours but sets black for the screen. Shall I patch it the same way?" and said "Yes".
+# LisaDraw keeps two colours for every object, a line (and text) colour and a fill colour, chosen from eight in
+# its Color menus. When it prints, the routine that sets the pen for an object (SetPenToObj) sets them with
+# ForeColor and BackColor, so a fill pattern prints in the line colour on the fill colour. On the screen it sets
+# black and white instead and shows a fill colour, when asked to, as a grey pattern of the colour's initial.
+#
+# With these rules ShowObj, the routine that draws an object for good (not the outlines that follow the mouse,
+# which DrwObj draws in XOR), asks A68LdTint first: only on Aurora68 (the probe), only where the colour plane is
+# offered (register 26 reads 256) and switched on (register 30 reads 1), never while the Clipboard's picture is
+# made or a page printed, and only once LisaGraf has been seen to leave a colour's bits clear (the test of
+# colour-graph.edits, made once). If it may, the object is drawn as the printer draws it: SetPenToObj sets its two
+# colours, and the fill is the object's own pattern, also where LisaDraw would show the colour's initial. Ovals,
+# rounded rectangles and arcs are filled twice, first with the pattern turned over: the colour plane gives the
+# colour of an arc only to the pixels the arc changes, and so every pixel changes while the colours are set. An
+# object in colours is drawn with the pointer hidden and the plane told so (register 28, section 62): the first
+# tries left a ghost of the pointer in a shape dropped at the end of a move, since a change the size of the
+# pointer, made just after the mouse moved, keeps its old colours (section 60). The bits on the screen are those Apple's LisaDraw shows with "Show Fill Patterns"; on a real Lisa, on an emulator
+# without the plane, with colour off or with Apple's library, LisaDraw draws exactly as before. The two calls are
+# in tools/lisa/lisadraw/a68ld.text, assembled and linked with LisaDraw.
+
+file APLD/HDR.TEXT
+
+# a word that the drawing (DRW) and the text (TXT) both read, among the program's variables
+after 654 1 b7fc20619178fe0c
+|    A68LdOn:    INTEGER;         { Aurora68: 6868 while ShowObj draws in the printer's colours }
+
+file APLD/DRW.TEXT
+
+# a word of the unit's own
+after 99 1 ddf0d97b727bf1c8
+|    A68LdLib:   INTEGER;         { Aurora68: 6868 once LisaGraf leaves a colour's bits clear, 6869 if not }
+
+# FillObj: the pattern turned over, for the first of two fills
+after 624 1 ecc5af3eae786c00
+|        a68Pat: Pattern;
+|        a68I: INTEGER;
+
+# ovals, rounded rectangles and arcs, filled first with the pattern turned over (rectangles change every pixel)
+before 627 1 c5bed74c96b0deed
+|        IF A68LdOn = 6868 THEN IF obj^.oDat.kind <> iObjRect THEN BEGIN        { Aurora68: docs/28 section 87 }
+|            FOR a68I := 0 TO 7 DO a68Pat[a68I] := 255 - fPattern[a68I];
+|            A68LdOn := 0;
+|            FillObj(obj, a68Pat);
+|            A68LdOn := 6868;
+|            END;
+
+# the test, above ShowObj (in the same segment)
+before 746 1 67f5a3606d773cbb
+|{ Aurora68, 17 December 2026: may the screen have the colours the printer has? docs/28-lisa.md section 87 }
+|    FUNCTION A68LdThere: INTEGER; EXTERNAL;
+|    FUNCTION A68LdCall(reg, value: INTEGER): INTEGER; EXTERNAL;
+|
+|    FUNCTION A68LdTint: BOOLEAN;
+|    VAR save: GrafPtr;
+|        port: GrafPort;
+|        bits: ARRAY [1..2] OF INTEGER;                 { 16 by 2 pixels of our own }
+|        map: BitMap;
+|        r: Rect;
+|    BEGIN
+|    A68LdTint := FALSE;
+|    IF A68LdThere <> 1 THEN EXIT(A68LdTint);           { a real Lisa: the call would end the program }
+|    IF A68LdCall(26, 0) <> 256 THEN EXIT(A68LdTint);   { no colour plane }
+|    IF A68LdCall(30, 0) <> 1 THEN EXIT(A68LdTint);     { colour switched off }
+|    IF (A68LdLib <> 6868) AND (A68LdLib <> 6869) THEN
+|       BEGIN                                           { erased in red: Apple's LisaGraf sets the bits }
+|       bits[1] := -1;
+|       bits[2] := -1;
+|       map.baseAddr := @bits;
+|       map.rowBytes := 2;
+|       SetRect(map.bounds, 0, 0, 16, 2);
+|       GetPort(save);
+|       OpenPort(@port);
+|       SetPortBits(map);
+|       SetRect(r, 0, 0, 16, 2);
+|       BackColor(redColor);
+|       EraseRect(r);
+|       A68LdLib := 6869;
+|       IF (bits[1] = 0) AND (bits[2] = 0) THEN A68LdLib := 6868;
+|       ClosePort(@port);
+|       SetPort(save);
+|       END;
+|    A68LdTint := A68LdLib = 6868;
+|    END;
+|
+|    PROCEDURE A68LdHid;                                { the pointer is hidden: register 28, docs/28 section 62 }
+|    VAR r: INTEGER;
+|    BEGIN
+|    r := A68LdCall(-32740, 1);
+|    END;
+|
+|(*$S Core*)
+
+# ShowObj: whether the pointer is hidden while an object in colours is drawn
+after 749 1 2aca6c7f4f048da4
+|        a68Hid: BOOLEAN;
+
+# ShowObj: decided once for each object, before its pen is set; an object in colours is drawn with the pointer
+# hidden, and the plane told so after its colours are set, so that one drawn where the mouse has just stopped
+# (as at the end of a move) gets its colours under the pointer too (docs/28 sections 62 and 87)
+before 758 1 9a65488083b2647b
+|        A68LdOn := 0;                                   { Aurora68: docs/28 section 87 }
+|        IF NOT printing THEN IF NOT makingScpPic THEN IF A68LdTint THEN A68LdOn := 6868;
+|        a68Hid := FALSE;
+|        IF A68LdOn = 6868 THEN WITH obj^.oDat.inf DO
+|            IF (fgClr <> iClrBlack) OR (bgClr <> iClrWhite) THEN a68Hid := TRUE;
+|        IF a68Hid THEN HideCursor;
+
+before 760 1 d5fe1eb34eaaf85b
+|        IF a68Hid THEN A68LdHid;
+
+# the object's own pattern, as on paper, also where the colour's initial would be shown
+after 766 1 aba21d1f36f1c0d9
+|            IF A68LdOn = 6868 THEN IF kind <> iObjGroup THEN fPattern := fillPats[inf.flPat];
+
+# and black on white again after it, the pointer shown
+after 792 1 737b63ae8d45fe5a
+|        IF a68Hid THEN ShowCursor;
+|        A68LdOn := 0;
+
+# SetPenToObj: the printer's colours for the printer, and for the screen while ShowObj allows
+at 1148 1 8f102cd68ad64ee5
+|            If printing or (A68LdOn = 6868) then begin
+
+file APLD/TXT.TEXT
+
+# a text object's fill: its own pattern, as on paper
+after 989 1 32b91b81d98c8fa3
+|            IF A68LdOn = 6868 THEN fPattern := fillPats[inf.flPat];     { Aurora68: docs/28 section 87 }

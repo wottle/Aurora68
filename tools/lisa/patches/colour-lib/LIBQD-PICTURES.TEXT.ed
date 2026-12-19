@@ -1,0 +1,48 @@
+34a
+;
+; Aurora68, 17 December 2026: comments 108 and 109 hold a colour for the ink and the paper; LisaDraw puts them
+; in the Clipboard's picture and LisaWrite sets them when it prints. Played back on the screen with the colour
+; plane offered and on, they are set in thePort (docs/28-lisa.md section 89, colour-lib.edits). DrawPicture puts
+; thePort back as it was when the picture ends
+;
+       TST.L   PICSAVE(A0)                     ;A68: RECORDING A PICTURE?
+       BNE     @9                              ;A68: YES, AS APPLE MADE IT
+       MOVE    KIND(A6),D6                     ;A68: THE KIND
+       SUB     #108,D6                         ;A68: 0 THE INK, 1 THE PAPER
+       CMP     #1,D6                           ;A68: ANOTHER KIND?
+       BHI     @9                              ;A68: YES, AS APPLE MADE IT
+       MOVE    DATASIZE(A6),D0                 ;A68: A COLOUR IS A LONG
+       CMP     #4,D0                           ;A68: IS IT?
+       BNE     @9                              ;A68: NO
+       TST.L   DATAHANDLE(A6)                  ;A68: AND HAS A HANDLE
+       BEQ     @9                              ;A68: NONE
+       MOVE.L  GRAFGLOBALS(A5),A1              ;A68: THE GLOBALS
+       MOVE.L  SCREENBITS+BASEADDR(A1),D7      ;A68: THE SCREEN'S BITS
+       CMP.L   PORTBITS+BASEADDR(A0),D7        ;A68: DRAWN ON THE SCREEN?
+       BNE     @9                              ;A68: NO
+       MOVE.L  #$4136383F,D0                   ;A68: 'A68?'
+       .WORD   $C140                           ;A68: EXG D0,D0, THE PROBE
+       CMP.L   #$41363821,D0                   ;A68: 'A68!' ON AURORA68 ONLY
+       BNE     @9                              ;A68: NOT THERE, AS APPLE MADE IT
+       MOVEQ   #26,D0                          ;A68: REGISTER 26 READ
+       MOVEQ   #0,D1                           ;A68: NOTHING WRITTEN
+       .WORD   $71A6                           ;A68: THE CALL
+       CMP.W   #256,D0                         ;A68: THE COLOUR PLANE OFFERED?
+       BNE     @9                              ;A68: NO
+       MOVEQ   #30,D0                          ;A68: REGISTER 30 READ
+       MOVEQ   #0,D1                           ;A68: NOTHING WRITTEN
+       .WORD   $71A6                           ;A68: THE CALL
+       CMP.W   #1,D0                           ;A68: COLOUR ON?
+       BNE     @9                              ;A68: NO
+       MOVE.L  GRAFGLOBALS(A5),A0              ;A68: THE GLOBALS AGAIN
+       MOVE.L  THEPORT(A0),A0                  ;A68: THEPORT
+       MOVE.L  DATAHANDLE(A6),A1               ;A68: THE COLOUR'S HANDLE
+       MOVE.L  (A1),A1                         ;A68: THE COLOUR
+       LEA     FGCOLOR(A0),A0                  ;A68: THE INK
+       TST     D6                              ;A68: OR THE PAPER?
+       BEQ.S   @8                              ;A68: THE INK
+       ADDQ    #4,A0                           ;A68: THE PAPER, NEXT TO IT
+@8      MOVE.L  (A1),(A0)                       ;A68: SET
+@9      MOVE.L  GRAFGLOBALS(A5),A0              ;A68: THE GLOBALS, AS APPLE HAD THEM
+       MOVE.L  THEPORT(A0),A0                  ;A68: AND THEPORT
+.

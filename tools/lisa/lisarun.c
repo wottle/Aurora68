@@ -81,6 +81,9 @@
  * lisarun's always has, so the card's every-10-ms turns come by the wall and a request's turn at once; --serialb
  * wire is --fujinet. The summary says how long bytes waited for the Lisa and gives a
  * hash of those it was given (the same for both paces when the card's answers are).
+ * 17 December 2026, for the owner's "Check apps behave with colour off": --colour off starts the Lisa with the
+ * plane switched off, as the Aurora68 tool switches it (LISA_CALL_COLOUR_ON reads 2), and --colour none with no
+ * plane at all, as the Pi's lisa.colour=off; --colour on, the default, as before.
  */
 #define _GNU_SOURCE                     /* posix_openpt and ptsname (--serial-b pty) */
 #include <fcntl.h>
@@ -855,6 +858,7 @@ int main(int argc, char **argv)
     uint32_t sb_hash = 2166136261u;                     /* --fujinet: FNV-1a of the bytes put into its receiver */
     uint8_t *media = 0;
     int seconds_given = 0, status = 0, native_on = 0, stock = 0;
+    int colour_mode = 1;                /* --colour: 1 on, 2 switched off, 0 no plane */
     unsigned desk_w = 0, desk_h = 0;
     int desk_tall = 0;
 
@@ -973,6 +977,14 @@ int main(int argc, char **argv)
             log_on = 1;
         } else if (!strcmp(argv[i], "--stock")) {
             stock = 1;
+        } else if (!strcmp(argv[i], "--colour") && i + 1 < argc) {
+            i++;
+            colour_mode = !strcmp(argv[i], "on") ? 1 : !strcmp(argv[i], "off") ? 2 : !strcmp(argv[i], "none") ? 0 : -1;
+            if (colour_mode < 0) {
+                fprintf(stderr, "lisarun: --colour takes on, off (switched off, as the Aurora68 tool does) or none "
+                        "(no plane, as lisa.colour=off)\n");
+                return 2;
+            }
         } else if (!strcmp(argv[i], "--desktop") && i + 1 < argc) {
             const char *shape = strchr(argv[i + 1], ',');
 
@@ -1015,6 +1027,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "       [--fujinet] [--serialb fast|wire] (with --card: Serial B is the card's FujiNet; fast: as\n");
         fprintf(stderr, "       fast as the Lisa takes its bytes, wire (as --fujinet): at the rate the Lisa sets)\n");
         fprintf(stderr, "       [--speed X] [--ram-speed X|max] [--disk-speed X|max] [--drive-400k]\n");
+        fprintf(stderr, "       [--stock] [--colour on|off|none] [--desktop WxH[,tall]]\n");
         return 2;
     }
     for (i = 0; i < 8192; i++) {
@@ -1057,10 +1070,11 @@ int main(int argc, char **argv)
     m.stock = (uint8_t)stock;
     /* 15 December 2026: the colour plane (lisa_board.h, LISA_CALL_COLOUR), offered unless --stock; the script's
      * cshot shows it */
-    if (!stock) {
+    if (!stock && colour_mode != 0) {
         static uint32_t colour[LISA_COLOUR_BYTES / 4];
 
         lisaSetColour(&m, colour, sizeof(colour));
+        m.colour_off = (uint8_t)(colour_mode == 2);
     }
     if (desk_w != 0 && !lisaSetDesktop(&m, desk_w, desk_h, desk_tall)) {
         fprintf(stderr, "lisarun: --desktop %ux%u: the width is a multiple of 16 from 736 to 2048, the height 365 to "

@@ -1,0 +1,38 @@
+125a
+                if a68Red then begin
+                   ForeColor(blackColor);
+                   ShowCursor;
+                end;
+.
+121a
+                a68Red := false;                                  { Aurora68: docs/28 section 88 }
+                a68Neg := false;
+                a68Dig := false;
+                a68Bad := false;
+                for a68I := 0 to curLen - 1 do begin
+                   a68Ch := curValue^^[a68I];
+                   if (a68Ch >= 48) and (a68Ch <= 57) then a68Dig := true
+                   else if (a68Ch = 45) or (a68Ch = 40) then begin
+                      if not a68Dig then a68Neg := true;
+                   end else if not (a68Ch in [32, 36, 37, 41, 43, 44, 46, 69, 101]) then a68Bad := true;
+                end;
+                if a68Neg then if a68Dig then if not a68Bad then
+                   if thePort^.portBits.baseAddr = screenBits.baseAddr then
+                      if ZA68TeTh = 1 then if ZA68TeCa(26, 0) = 256 then
+                         if ZA68TeCa(30, 0) = 1 then a68Red := true;
+                if a68Red then begin
+                   HideCursor;
+                   ForeColor(redColor);
+                   a68R := ZA68TeCa(-32740, 1);
+                end;
+.
+88a
+          var a68Red, a68Neg, a68Dig, a68Bad: boolean;    { Aurora68: docs/28 section 88 }
+              a68I, a68Ch, a68R: integer;
+.
+4a
+{ Aurora68, 17 December 2026: negative numbers in red, docs/28-lisa.md section 88 }
+    function ZA68TeTh: integer; external;
+    function ZA68TeCa(reg, value: integer): integer; external;
+
+.

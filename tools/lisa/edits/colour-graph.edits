@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# colour-graph.edits - LisaGraph (APPS/APBG, Business Graphics) that fills its bars, areas and pie slices in colour
+# on Aurora68's screen, as Apple's colour printing filled them on paper (docs/28-lisa.md, section 86): rules for
+# tools/lisa/lisaedit.py, taken by tools/lisa/lisa-graph.sh. The lines the rules are placed by are known only by
+# their line numbers and hashes; the new lines are ours.
+#
+# Backstory (16 December 2026). The owner asked to "see about patching some of the existing office Apps to have
+# colour. LisaGraph being the obvious candidate". Unchanged, LisaGraph already showed some colour on Aurora68:
+# it sets each series' colour with ForeColor before filling, and since section 69 an ink is shown in its colour,
+# so a bar's pattern came out as coloured dots on white. On paper it was solid: LisaGraph also sets the series'
+# colour as the back colour when it prints (its SetBackColor calls BackColor only then), so the pattern's clear
+# bits print in the colour as well, and the fifth series prints red dots on yellow, orange. On the screen
+# LisaGraph left the back colour white, since Apple's LisaGraf draws any back colour but white as black on a
+# one-bit screen and would have filled every bar black.
+#
+# With these rules SetBackColor gives the screen the back colour too, when A68BgTint says so: not for the
+# Clipboard's picture (cut and paste keep what they always did), never for black or white, only on Aurora68
+# (the probe of tools/lisa/a68info/a68call.asm), only where the colour plane is offered (register 26 reads 256)
+# and switched on (register 30 reads 1), and only once LisaGraf has been seen to leave a colour's bits clear:
+# the first time, it erases a bitmap of 16 by 2 pixels of its own in red, off the screen, and looks. The library
+# built with --desktop leaves them clear (section 69: its ColorMap keeps the mode while register 30 reads 1);
+# Apple's sets them, and then nothing changes. A colour back colour set this way is put back to white the next
+# time LisaGraph asks for white or black (ColorDefault does after each fill). On a real Lisa, on an emulator
+# without the plane, with colour off or with Apple's library, LisaGraph draws exactly as before. The bits on the
+# screen are never different: a screenshot in black and white, or a Lisa without colour, sees Apple's patterns.
+# The two calls are in tools/lisa/lisagraph/a68bg.text, assembled and linked with LisaGraph.
+
+file APBG/TTL.TEXT
+
+# a word the pie's drawing (BG1) reads too, among the unit's variables
+after 139 1 c86872dc97dd35aa
+|   A68BgOn : INTEGER;           { Aurora68: 6868 while the screen's back colour is a series' colour }
+
+# a word of the unit's own, at the start of its implementation
+after 251 1 4c99d079eb9b2b4d
+|
+|{ Aurora68, 16 December 2026: the back colour on the screen, docs/28-lisa.md section 86 }
+|VAR A68BgLib: INTEGER;          { 6868 once LisaGraf is seen to leave a colour's bits clear }
+
+# the test, above SetBackColor (in the same segment)
+before 276 1 0ddf799835b59b19
+|{ Aurora68, 16 December 2026: may the screen have the back colour that the printer has? docs/28 section 86 }
+|FUNCTION A68BgThere: INTEGER; EXTERNAL;
+|FUNCTION A68BgCall(reg, value: INTEGER): INTEGER; EXTERNAL;
+|
+|FUNCTION A68BgTint(theColor: LongInt): BOOLEAN;
+|VAR save: GrafPtr;
+|    port: GrafPort;
+|    bits: ARRAY [1..2] OF INTEGER;                     { 16 by 2 pixels of our own }
+|    map: BitMap;
+|    r: Rect;
+|BEGIN
+|A68BgTint := FALSE;
+|IF BGCutFlag THEN EXIT(A68BgTint);                     { the Clipboard's picture stays as it was }
+|IF (theColor = blackColor) OR (theColor = whiteColor) THEN EXIT(A68BgTint);
+|IF A68BgThere <> 1 THEN EXIT(A68BgTint);               { a real Lisa: the call would end the program }
+|IF A68BgCall(26, 0) <> 256 THEN EXIT(A68BgTint);       { no colour plane }
+|IF A68BgCall(30, 0) <> 1 THEN EXIT(A68BgTint);         { colour switched off }
+|IF A68BgLib <> 6868 THEN
+|   BEGIN                                               { erased in red: Apple's LisaGraf sets the bits }
+|   bits[1] := -1;
+|   bits[2] := -1;
+|   map.baseAddr := @bits;
+|   map.rowBytes := 2;
+|   SetRect(map.bounds, 0, 0, 16, 2);
+|   GetPort(save);
+|   OpenPort(@port);
+|   SetPortBits(map);
+|   SetRect(r, 0, 0, 16, 2);
+|   BackColor(redColor);
+|   EraseRect(r);
+|   IF (bits[1] = 0) AND (bits[2] = 0) THEN A68BgLib := 6868;
+|   ClosePort(@port);
+|   SetPort(save);
+|   END;
+|A68BgTint := A68BgLib = 6868;
+|END;
+|
+
+# SetBackColor: the printer as before, and the screen where A68BgTint allows
+at 278 1 b0ca080aedccd755
+|   IF BGPrintFlag THEN BackColor(theColor)             { the printer, as before }
+|   ELSE IF A68BgTint(theColor) THEN BEGIN              { Aurora68: and the screen }
+|      BackColor(theColor); A68BgOn := 6868 END
+|   ELSE IF A68BgOn = 6868 THEN BEGIN                   { white again after a series' colour }
+|      BackColor(whiteColor); A68BgOn := 0 END;
+
+file APBG/BG1.TEXT
+
+# a pie slice: on a colour screen filled solid first, so that every pixel of it changes while the colour is set
+# (the plane gives an arc's colour only to the pixels it changes), then with its pattern as before
+before 707 1 cfc91238169c2b3a
+|      IF A68BgOn = 6868 THEN FillArc(myRect, Angle1, mySweep, black);    { Aurora68, docs/28 section 86 }
