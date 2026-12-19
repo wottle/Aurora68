@@ -9158,7 +9158,7 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
 
 199. **WiFi and the FujiNet on the Pi 4B, what was found, and Lisa Store's 20 seconds (18 December 2026, branches `pi4-fujinet`, `lisa-button`).** The
    Pi 4B's WiFi chip (a BCM43455) starts under this kernel, loads its firmware and scans; the FujiNet on Serial B (the owner's `lisa-serialb-fast`
-   work, section 85 of docs/28, merged into `pi4-fujinet`: three conflicts, section renumbered 61 to 85) runs on top of it. Found:
+   work, section 91 of docs/28, merged into `pi4-fujinet`: three conflicts, and the section went from 61 to 85 and then to 91 when upstream took 85 to 90) runs on top of it. Found:
    - *The wrong firmware joins nothing.* The Lisa Mini Pi's installer first copied the chip's firmware from Raspberry Pi OS trixie's `/lib/firmware`,
      Cypress 7.45.265. With it the log said `[WIFI] this firmware has no WPA supplicant: use 7.45.241`: the chip scanned, chose the owner's access
      point and retried for ever (`status: retrying`), so the FujiNet's DHCP and DNS never got an address (Lisa Fuji's test: Address 127.0.0.1, network
