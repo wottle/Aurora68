@@ -644,7 +644,10 @@ static int lineStep(struct LisaScript *s, struct LisaMachine *m, struct Line *li
         case 5:
             if (t >= s->until) {
                 lisaCopsMouseButton(&m->cops, 0);
-                s->until = t + (s->phase == 3 ? 0.1 : 0.3);
+                /* 19 December 2026: the second press of a double click 0.15 s after the first, not 0.2: the Office
+                 * System counts a double click only when the presses are about 0.15 s apart or less (tried from
+                 * 0.15 to 0.5 s at --speed 1, 4 and 16: the same at every speed) */
+                s->until = t + (s->phase == 3 ? 0.05 : 0.3);
                 s->phase = s->phase == 3 && line->verb == DCLICK ? 4 : 6;
             }
             return 0;

@@ -428,7 +428,9 @@ def steps(profile, path, more, tag):
         'still 2 60',
     ]
     if not disk.opens_itself():
-        out += ['spot', 'dclick']
+        # selected, then File/Print's Open: the script's double-click on the floppy's icon no longer opens its
+        # window (18 December 2026; the icon is only selected), the menu's item always does
+        out += ['spot', 'click', 'wait 1', 'menu 100 8 110 82']
     out += [
         'wait 3',
         'quiet 4 120',
