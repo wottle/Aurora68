@@ -44,6 +44,7 @@
 #include "psmac.h"
 
 #include "psmac_native.h"
+#include "psmac_restart.h"
 #include "psmac_ip.h"
 #include "psmac_ntp.h"
 #include "../lisa/lisa_board.h"
@@ -104,6 +105,8 @@ struct InputEvent {
 /* kernel functions this file uses */
 int memcmp(const void *a, const void *b, size_t size);
 const char *psmac_option(const char *key);
+int psmac_card_idle(void);                                     /* psmac_card.c: nothing left to write */
+void psmac_card_flush_soon(const char *why);                  /* psmac_card.c: write everything waiting now */
 void psmac_boot_mark(const char *format, ...);
 void psmac_splash_status(const char *format, ...);
 void psmac_splash_alert(int kind, const char *format, ...);
@@ -2288,6 +2291,11 @@ static void run(void)
     uint64_t lost_us = 0;
     uint32_t adaptive = 16;
     int off_told = 0;
+    /* lisa.off=restart (16 December 2026): when Lisa OS turns itself off the Pi restarts, so that on a Raspberry
+       Pi OS card (which starts this kernel for one boot, docs/31) it comes back to Linux. Without the option the
+       Lisa just waits for F10, as it always did. */
+    int off_restarts = optionIs("lisa.off", "restart");
+    uint64_t off_at = 0;
 
     uint32_t asks_seen = machine->speed_asks;
 
@@ -2339,6 +2347,7 @@ static void run(void)
                 pointer_home_x = 0;
                 pointer_home_y = 0;
                 off_told = 0;
+                off_at = 0;
                 epoch_counter = psmac_counter();
                 epoch_cycles = machine->cycles;
                 kprintf("[LISA] the power switch (F10): the Lisa starts\n");
@@ -2349,6 +2358,21 @@ static void run(void)
                 off_told = 1;
                 kprintf("[LISA] the Lisa has turned itself off: the Pi can be switched off once the card is written "
                         "(a few seconds), or F10 starts the Lisa again\n");
+                if (off_restarts) {
+                    psmac_card_flush_soon("the Lisa turned itself off");
+                    off_at = psmac_counter();
+                }
+            }
+            if (off_restarts && off_at != 0) {
+                /* the ProFile's last writes reach the card first, for ten seconds at most */
+                if (psmac_card_idle()) {
+                    kprintf("[LISA] the Lisa turned itself off: back to Linux\n");
+                    psmac_pi_restart("the Lisa turned itself off (lisa.off=restart), the card has nothing left to write");
+                }
+                if (psmac_counter() - off_at > counterFrequency() * 10) {
+                    kprintf("[LISA] the Lisa turned itself off: back to Linux\n");
+                    psmac_pi_restart("the Lisa turned itself off (lisa.off=restart), the card still busy after 10 s");
+                }
             }
             __asm__ volatile("wfe");
             continue;

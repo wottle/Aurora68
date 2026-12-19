@@ -9072,3 +9072,22 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      git:b0f32d2).* The tour in colour at 480 x 320: identical pictures on both processors in all seven views, 68k
      102-790 ms, ARM 14-186 ms. Not tested: thousands or millions (CopyBits maps the 64 colours exactly there, where
      at 256 it takes the nearest of the System's palette), the SE board's two screens, a real Pi.
+
+195. **Back to Linux when the Lisa turns itself off (16 December 2026, branch `lisa-linux-return`).** The Lisa Mini
+   Pi project (a kiosk on Raspberry Pi OS with a picker of emulators) wants a card in its picker that starts this
+   kernel for one boot and, when Lisa OS turns itself off, returns to Linux. Two changes here. `psmac_restart.c`
+   is now the one routine that restarts the Pi (the watchdog, and the partition bits in PM_RSTS cleared so that
+   the Pi boots partition 0): `psmac_hdmi.c`'s `pi_restart()` was moved into it, and the remote control's
+   `pi_reset_poll()`, which had fired the watchdog without touching PM_RSTS, calls it too (so a restart from
+   the remote control now also boots partition 0; on every card so far that is the first partition anyway).
+   The log line's tag changed from `[PSMAC:EDID]` to `[PSMAC:RESTART]`. And `lisa.off=restart` (default off):
+   in the Lisa's loop on core 0, when `cops.power` has dropped, the card is asked to flush
+   (`psmac_card_flush_soon`), and once `psmac_card_idle()` or ten seconds have passed the Pi restarts.
+   - *Tested: the kernel builds* (`cmake` as above, GCC 13.3, `-Werror`; the new file and strings are in
+     `Emu68.img`). *Not tested: any run*, in QEMU or on a Pi: that the remote control's "restart Pi" still restarts
+     (QEMU resets at once), that Turn Off brings the Pi back to Raspberry Pi OS and that the ProFile's last write
+     is on the card, and that the loop reaches the check while it waits (`wfe`: it was only ever woken by F10
+     before, so whether something else wakes it is to be seen). `psmac_recovery.c` has a restart of its own
+     (`reset_poll`) that was left alone.
+   - *Update, 17 December 2026:* the owner ran this branch with the Lisa Mini Pi launcher on a Pi 3B and reports that it
+     works. The individual checks above were not recorded.

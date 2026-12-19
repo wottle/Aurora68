@@ -149,6 +149,13 @@ The main options (`build-lisa-os.sh --help` has them all):
 | `--tool off` or a list | leave out some or all of Aurora68's tools | none |
 | `--vsrom FILE` | build as your own Lisa (its serial number), for a disk for a real Lisa | none |
 
+**One word that is not a build option: `lisa.off=restart`** (16 December 2026). When Lisa OS turns itself off
+(Turn Off, or F10 from the keyboard), the kernel writes what is left to the card (up to ten seconds) and then
+restarts the Pi, instead of idling until F10. On a card of its own the Pi simply starts again, so leave it off
+there. It is for a Pi that boots Raspberry Pi OS and starts this kernel for one boot (a `tryboot` restart, as
+the Lisa Mini Pi project does): the restart clears the partition number in the Pi's watchdog register, so the
+Pi comes back to Linux. Without the word nothing changes: the Lisa waits for F10, as before.
+
 **Building again** after `git pull`: the same command with the same `--out` (or `--home`) does only the
 steps whose files or options changed. A new ProFile is a new disk: the old pair is kept beside it as
 `.old` until the run after, so copy off anything you wrote on it first.

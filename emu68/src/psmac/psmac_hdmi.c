@@ -41,6 +41,7 @@
 #include "psmac.h"
 #include "psmb.h"
 #include "psmac_edid.h"
+#include "psmac_restart.h"
 
 extern const char *psmac_option(const char *key);
 extern int psmac_vc_edid_block(uint32_t block, uint8_t out[128]);
@@ -296,19 +297,10 @@ int psmac_hdmi_cmd(uint16_t cmd, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t
     return PSMB_E_BADCMD;
 }
 
-/* the Pi's own restart: its watchdog, set to run out at once with a full reset, and the partition to
-   boot from set to 0 in PM_RSTS, as upstream Emu68's housekeeper does it (ps_classic_protocol.c) */
-#define PM_RSTC (PSMAC_PERIPH_HI + 0x10001cu)
-#define PM_RSTS (PSMAC_PERIPH_HI + 0x100020u)
-#define PM_WDOG (PSMAC_PERIPH_HI + 0x100024u)
+/* the Pi's own restart is psmac_restart.c's (the watchdog, and the partition to boot from set to 0) */
 static void pi_restart(const char *why)
 {
-    kprintf("[PSMAC:EDID] the whole Pi restarts now (its watchdog): %s\n", why);
-    uint32_t r = rd32le(PM_RSTS) & ~0xfffffaaau;
-    wr32le(PM_RSTS, 0x5a000000u | r);
-    wr32le(PM_WDOG, 0x5a000000u | 10u);
-    wr32le(PM_RSTC, 0x5a000020u);
-    for (;;) __asm__ volatile("wfe");
+    psmac_pi_restart(why);
 }
 
 void psmac_hdmi_poll(void)

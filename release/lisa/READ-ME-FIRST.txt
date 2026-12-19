@@ -364,6 +364,10 @@ Options (cmdline.txt, one line, words separated by spaces)
                             68000; the same when not given)
   lisa.diskspeed=max        the ProFile's speed: 1 (a ProFile's own seeks and turning), 2, 4, 8
                             or max (no waiting; the same when not given)
+  lisa.off=restart          when Lisa OS turns itself off, write what is left to the card (up to
+                            ten seconds) and restart the Pi. For a Pi that starts this kernel from
+                            Raspberry Pi OS for one boot and should come back to Linux; leave it
+                            off on a card of its own (there the Lisa waits for F10, as before)
   lisa.screen=1024x768      a larger screen, for a Lisa OS built from its source with --desktop
                             (see "A larger screen"); add ,tall for pixels of the Lisa's shape:
                             lisa.screen=1024x512,tall. Apple's own Lisa OS does not ask and

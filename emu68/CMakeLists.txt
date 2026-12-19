@@ -313,6 +313,7 @@ if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
                     src/psmac/psmac_splash.c
                     src/psmac/psmac_edid.c
                     src/psmac/psmac_hdmi.c
+                    src/psmac/psmac_restart.c
                     src/psmac/psmac_audio.c
                     src/psmac/psmac_mp3.c
                     src/psmac/psmac_codec.c
