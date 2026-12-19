@@ -303,6 +303,10 @@ if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
                 file(GLOB PPCSYS_FILES CONFIGURE_DEPENDS src/ppcsys/*.cpp)
                 # Aurora68: Macintosh host layer; PISTORM selects the 2-core IPL path and the pointer-based bus API
                 add_compile_definitions(PISTORM PSMAC)
+                option(PSMAC_PI4_LED "debug: blink the Pi 4's ACT LED with each boot step (no serial cable needed)" OFF)
+                if(PSMAC_PI4_LED)
+                    add_compile_definitions(PSMAC_PI4_LED)
+                endif()
                 include_directories(src/psmac)
                 list(APPEND BASE_FILES
                     src/psmac/psmac_bus.c
@@ -391,6 +395,8 @@ if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
                     src/alice/bt/bt_pi.c
                     src/alice/bt/bthost.c
                     src/psmac/psmac_usb.c
+                    src/psmac/psmac_xhci.c
+                    src/alice/xhci/frf_xhci.c
                     src/psmac/psmac_usbnet.c
                     src/psmac/psmac_usbdisk.c
                     src/psmac/psmac_fatfs.c

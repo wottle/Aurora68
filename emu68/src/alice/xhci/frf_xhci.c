@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include "devicetree.h"
 #include "support.h"
+#include "spinlock.h"
 #include <stdarg.h>
 #include "boards.h"
 
@@ -65,7 +66,20 @@ extern void aga_virtual_mouse_update(int dx, int dy, unsigned buttons);
 extern void aga_reboot(int tryboot);
 extern volatile uint8_t frf_usb_mouse_seen, frf_usb_mouse_buttons;
 
+/* The pool is reached through its own uncached kernel mapping (psmac_xhci.c) while the controller sees the physical
+   addresses: BUS() turns a pointer into the pool into the address the VL805 uses (0 offset where they are the same). */
+static uintptr_t pool_off;
+#define BUS(p) ((uint32_t)((uintptr_t)(p) - pool_off))
+
 /* ---- time ------------------------------------------------------------------ */
+#if defined(PSMAC) && defined(PSMAC_PI4_LED)
+extern void psmac_led_usb(int n);
+static int usb_last_code;
+#define USB_LED(n) do { usb_last_code = (n); psmac_led_usb(n); } while (0)
+#else
+#define USB_LED(n) ((void)0)
+static int usb_last_code;
+#endif
 static inline uint64_t now_ticks(void) { uint64_t v; __asm__ volatile("mrs %0, CNTVCT_EL0" : "=r"(v)); return v; }
 static inline uint64_t tick_hz(void)   { uint64_t v; __asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(v)); return v; }
 static void udelay(uint32_t us)
@@ -155,14 +169,15 @@ static of_node_t *pcie_node(void)
 static int pcie_find(void)
 {
     of_node_t *n = pcie_node();
-    if (!n) { xlog("[FRF-XHCI] no pcie0 in the device tree - not a Pi 4/CM4?\n"); return -1; }
+    if (!n) { xlog("[FRF-XHCI] no pcie0 in the device tree - not a Pi 4/CM4?\n"); USB_LED(2); return -1; }
     of_property_t *reg = dt_find_property(n, "reg");
     of_property_t *pv  = dt_find_property(n, "emu68,pci-mmio-virt");
     of_property_t *rg  = dt_find_property(n, "ranges");
-    if (!reg || !pv || !rg) { xlog("[FRF-XHCI] pcie0: reg/ranges/emu68,pci-mmio-virt missing\n"); return -1; }
+    if (!reg || !pv || !rg) { xlog("[FRF-XHCI] pcie0: reg/ranges/emu68,pci-mmio-virt missing\n"); USB_LED(12 + (!reg ? 0 : 0) + (!pv ? 1 : 0) + (!rg ? 2 : 0)); return -1; }   /* 12 only reg missing... 13 no mmio-virt, 14 no ranges, 15+ several */
     int ac = (int)dt_get_property_value_u32(n->on_parent, "#address-cells", 2, 0);
     uint32_t *r = reg->op_value;
     rc = scb_virt(r[ac - 1]);
+    if (!rc) USB_LED(17);                       /* /scb has no range for the controller's registers */
     mmio_virt = ((uint32_t *)pv->op_value)[0];
 #ifdef PSMAC
     rc = alice_periph_hi(rc); mmio_virt = alice_periph_hi(mmio_virt);   /* the mapping no Mac MMU switch unmaps */
@@ -180,6 +195,10 @@ static int pcie_find(void)
 static int pcie_bringup(void)
 {
     uint32_t v;
+    /* the inbound window must reach the DMA pool: 2 GB, or the next power of two above the pool's end */
+    uint32_t bar2 = 16;
+    { uint64_t end = (uint64_t)frf_dma_phys + 0x200000u; while (bar2 < 31 && (1ull << (bar2 + 15)) < end) bar2++; }
+    if (bar2 != 16) xlog("[FRF-XHCI] the DMA pool ends at %08x: the PCIe inbound window is %u MB\n", (uint32_t)((uint64_t)frf_dma_phys + 0x200000u), (uint32_t)(1ull << (bar2 + 15 - 20)));
     /* bridge + fundamental reset, then bridge out of reset, SerDes on */
     wr32(rc + PCIE_RGR1_SW_INIT_1, rd32(rc + PCIE_RGR1_SW_INIT_1) | 3u);
     udelay(100);
@@ -192,10 +211,10 @@ static int pcie_bringup(void)
     v |= (1u << 12) | (1u << 13) | (1u << 10) | (1u << 7);
     wr32(rc + PCIE_MISC_MISC_CTRL, v);
     /* inbound: PCI address == CPU address, 2 GB (RC_BAR2), SCB0 size to match */
-    wr32(rc + PCIE_MISC_RC_BAR2_CONFIG_LO, 16u);     /* offset 0, size code 31-15 */
+    wr32(rc + PCIE_MISC_RC_BAR2_CONFIG_LO, bar2);     /* offset 0, size code 31-15 */
     wr32(rc + PCIE_MISC_RC_BAR2_CONFIG_HI, 0);
     v = rd32(rc + PCIE_MISC_MISC_CTRL);
-    v = (v & ~0xf8000000u) | (16u << 27);
+    v = (v & ~0xf8000000u) | (bar2 << 27);
     wr32(rc + PCIE_MISC_MISC_CTRL, v);
     wr32(rc + PCIE_MISC_RC_BAR1_CONFIG_LO, rd32(rc + PCIE_MISC_RC_BAR1_CONFIG_LO) & ~0x1fu);
     wr32(rc + PCIE_MISC_RC_BAR3_CONFIG_LO, rd32(rc + PCIE_MISC_RC_BAR3_CONFIG_LO) & ~0x1fu);
@@ -252,17 +271,28 @@ static int pcie_enumerate(void)
 }
 
 /* ---- VideoCore mailbox: reload the VL805's firmware after the PCIe reset --- */
+#ifdef PSMAC
+#define MBOX_READ   ((uintptr_t)ALICE_PERI + 0x00b880u)
+#define MBOX_STATUS ((uintptr_t)ALICE_PERI + 0x00b898u)
+#define MBOX_WRITE  ((uintptr_t)ALICE_PERI + 0x00b8a0u)
+#else
 #define MBOX_READ   0xf200b880u
 #define MBOX_STATUS 0xf200b898u
 #define MBOX_WRITE  0xf200b8a0u
+#endif
 static int vl805_reload(volatile uint32_t *req)
 {
+#ifdef PSMAC
+    extern spinlock_t vc_mbox_lock;                /* support_rpi.c: one caller at a time on the mailbox */
+    spinlock_acquire(&vc_mbox_lock);
+#endif
+    int rc_ = -4;
     req[0] = LE32(7 * 4); req[1] = 0; req[2] = LE32(0x00030058u);
     req[3] = LE32(4); req[4] = LE32(4); req[5] = LE32(0x00100000u); req[6] = 0;
     __asm__ volatile("dsb sy" ::: "memory");
-    uint32_t addr = (uint32_t)(uintptr_t)req;
+    uint32_t addr = BUS(req);
     uint64_t t = now_ticks(), hz = tick_hz();
-    while (rd32(MBOX_STATUS) & (1u << 31)) if (now_ticks() - t > hz) return -2;
+    while (rd32(MBOX_STATUS) & (1u << 31)) if (now_ticks() - t > hz) { rc_ = -2; goto out; }
     wr32(MBOX_WRITE, addr | 8u);
     t = now_ticks();
     for (;;) {
@@ -270,9 +300,14 @@ static int vl805_reload(volatile uint32_t *req)
             uint32_t r = rd32(MBOX_READ);
             if ((r & 15u) == 8u && (r & ~15u) == addr) break;
         }
-        if (now_ticks() - t > 2 * hz) return -3;
+        if (now_ticks() - t > 2 * hz) { rc_ = -3; goto out; }
     }
-    return (LE32(req[1]) == 0x80000000u) ? 0 : -4;
+    rc_ = (LE32(req[1]) == 0x80000000u) ? 0 : -4;
+out:
+#ifdef PSMAC
+    spinlock_release(&vc_mbox_lock);
+#endif
+    return rc_;
 }
 
 /* ==== xHCI ====================================================================== */
@@ -333,7 +368,7 @@ static unsigned n_kbd, n_mouse;
 
 static void ring_init(struct ring *r, uintptr_t mem, int n)
 {
-    r->t = (volatile uint32_t *)mem; r->phys = (uint32_t)mem; r->n = n; r->enq = 0; r->cyc = 1;
+    r->t = (volatile uint32_t *)mem; r->phys = BUS(mem); r->n = n; r->enq = 0; r->cyc = 1;
     for (int i = 0; i < n * 4; i++) r->t[i] = 0;
     volatile uint32_t *l = r->t + (n - 1) * 4;     /* link back to the start, toggle cycle */
     l[0] = LE32(r->phys); l[1] = 0; l[2] = 0; l[3] = LE32((6u << 10) | 2u);
@@ -366,7 +401,7 @@ static int evt_get(struct evt *e)
     __asm__ volatile("dmb oshld" ::: "memory");
     e->p0 = LE32(t[0]); e->p1 = LE32(t[1]); e->st = LE32(t[2]); e->ctl = c;
     if (++evt_deq == NTRB_EVT) { evt_deq = 0; evt_ccs ^= 1; }
-    wr64(rt + 0x38, (uint64_t)((uint32_t)(uintptr_t)evt + evt_deq * 16) | 8u);   /* ERDP, EHB cleared */
+    wr64(rt + 0x38, (uint64_t)(BUS(evt) + evt_deq * 16) | 8u);   /* ERDP, EHB cleared */
     return 1;
 }
 
@@ -413,7 +448,7 @@ static int control(int slot, uint8_t rt_, uint8_t rq, uint16_t val, uint16_t idx
     uint32_t trt = len ? (in ? 3u : 2u) : 0u;
     ring_put(&d->ep0, (uint32_t)rt_ | ((uint32_t)rq << 8) | ((uint32_t)val << 16), (uint32_t)idx | ((uint32_t)len << 16),
              8, (2u << 10) | (1u << 6) | (trt << 16));
-    if (len) ring_put(&d->ep0, (uint32_t)(uintptr_t)d->ctl, 0, len, (3u << 10) | (in ? 1u << 16 : 0));
+    if (len) ring_put(&d->ep0, BUS(d->ctl), 0, len, (3u << 10) | (in ? 1u << 16 : 0));
     ring_put(&d->ep0, 0, 0, 0, (4u << 10) | (1u << 5) | ((len && in) ? 0 : 1u << 16));
     ring_db(slot, 1);
     struct evt e = { 0, 0, 0, 0 };
@@ -432,7 +467,18 @@ static int ep_interval(int speed, int binterval)
     return binterval - 1;
 }
 
+#ifdef PSMAC
+/* The Amiga's pass-through of other USB devices to Neptune (frf_xhci_pt.c) is not part of the Lisa kernel: a device that is
+   not a keyboard or a mouse is left unconfigured, as the Pi 3's DWC2 host leaves it. */
+static void pt_attach(int slot, uint16_t vid, uint16_t pid, const char *where) { (void)slot; (void)vid; (void)pid; (void)where; }
+static void pt_detach(int slot) { (void)slot; }
+static void pt_on_transfer(const struct evt *e) { (void)e; }
+static void pt_mouse_extra(int wheel, int pan, unsigned buttons) { (void)wheel; (void)pan; (void)buttons; }
+static void pt_service(void) {}
+static void pt_amiga_reset(int requested) { (void)requested; }
+#else
 #include "frf_xhci_pt.c"
+#endif
 
 /* ---- devices: root ports and the hub behind them --------------------------
    On a Pi 4 every USB 2 device - keyboards and mice included - sits behind
@@ -518,7 +564,7 @@ static int ms_next;
 
 static int bulk_xfer(int slot, int dci, struct ring *r, volatile uint8_t *buf, uint32_t len, uint32_t ms)
 {
-    ring_put(r, (uint32_t)(uintptr_t)buf, 0, len, (1u << 10) | (1u << 5) | (1u << 2));   /* Normal, IOC, ISP */
+    ring_put(r, BUS(buf), 0, len, (1u << 10) | (1u << 5) | (1u << 2));   /* Normal, IOC, ISP */
     ring_db(slot, dci);
     struct evt e = { 0, 0, 0, 0 };
     int cc = wait_event(32, 0, slot, dci, &e, ms);
@@ -573,7 +619,7 @@ static int modeswitch(int slot, uint16_t vid, uint16_t pid, const uint8_t *desc,
     ictx(d, 1)[0] = LE32(((uint32_t)max_dci << 27) | ((uint32_t)d->speed << 20) | (d->route & 0xfffffu));
     ictx(d, 1)[1] = LE32((uint32_t)d->port << 16);
     if (d->tt_slot) ictx(d, 1)[2] = LE32((uint32_t)d->tt_slot | ((uint32_t)d->tt_port << 8));
-    int cc = command((uint32_t)(uintptr_t)d->in, 0, (12u << 10) | ((uint32_t)slot << 24), 0);
+    int cc = command(BUS(d->in), 0, (12u << 10) | ((uint32_t)slot << 24), 0);
     if (cc != 1) { xlog("[FRF-XHCI] %s: mode switch: Configure Endpoint failed (cc %d)\n", where, cc); return 0; }
 
     volatile uint8_t *cbw = (volatile uint8_t *)(area + 0x3000), *data = cbw + 0x100, *csw = cbw + 0x200;
@@ -615,7 +661,7 @@ static int enumerate(int root, uint32_t route, int speed, int tt_slot, int tt_po
     ring_init(&d->ep0, area + 0x1400, NTRB_XFER);       /* after the input context (up to 33 x 64 bytes) */
     d->ctl = (volatile uint8_t *)(area + 0x2000);
     d->mps0 = speed == 4 ? 512 : speed == 2 ? 8 : 64;
-    ((volatile uint64_t *)(pool + P_DCBAA))[slot] = __builtin_bswap64((uint64_t)(uintptr_t)d->out);
+    ((volatile uint64_t *)(pool + P_DCBAA))[slot] = __builtin_bswap64((uint64_t)BUS(d->out));
 
     /* Address Device: slot context + EP0 */
     ctx_clear(d->in, 0x800);
@@ -627,7 +673,7 @@ static int enumerate(int root, uint32_t route, int speed, int tt_slot, int tt_po
     e0[1] = LE32((3u << 1) | (4u << 3) | ((uint32_t)d->mps0 << 16));   /* CErr 3, control */
     e0[2] = LE32(d->ep0.phys | 1u);
     e0[4] = LE32(8u);
-    cc = command((uint32_t)(uintptr_t)d->in, 0, (11u << 10) | ((uint32_t)slot << 24), 0);
+    cc = command(BUS(d->in), 0, (11u << 10) | ((uint32_t)slot << 24), 0);
     if (cc != 1) { xlog("[FRF-XHCI] %s: Address Device failed (cc %d)\n", where, cc); forget_slot(slot); return 0; }
     mdelay(2);
 
@@ -640,7 +686,7 @@ static int enumerate(int root, uint32_t route, int speed, int tt_slot, int tt_po
         ctx_clear(d->in, 0x800);
         ictx(d, 0)[1] = LE32(2u);                                 /* evaluate EP0 */
         ictx(d, 2)[1] = LE32((3u << 1) | (4u << 3) | ((uint32_t)mps << 16));
-        (void)command((uint32_t)(uintptr_t)d->in, 0, (13u << 10) | ((uint32_t)slot << 24), 0);
+        (void)command(BUS(d->in), 0, (13u << 10) | ((uint32_t)slot << 24), 0);
     }
     n = control(slot, 0x80, 6, 0x0100, 0, 18);
     uint16_t vid = (uint16_t)(d->ctl[8] | (d->ctl[9] << 8)), pid = (uint16_t)(d->ctl[10] | (d->ctl[11] << 8));
@@ -741,12 +787,12 @@ static int enumerate(int root, uint32_t route, int speed, int tt_slot, int tt_po
     ictx(d, 1)[0] = LE32(((uint32_t)max_dci << 27) | ((uint32_t)speed << 20) | (route & 0xfffffu));
     ictx(d, 1)[1] = LE32((uint32_t)root << 16);
     if (tt_slot) ictx(d, 1)[2] = LE32((uint32_t)tt_slot | ((uint32_t)tt_port << 8));
-    cc = command((uint32_t)(uintptr_t)d->in, 0, (12u << 10) | ((uint32_t)slot << 24), 0);
+    cc = command(BUS(d->in), 0, (12u << 10) | ((uint32_t)slot << 24), 0);
     if (cc != 1) { xlog("[FRF-XHCI] %s: Configure Endpoint failed (cc %d)\n", where, cc); d->nhid = 0; return slot; }
 
     for (int k = 0; k < d->nhid; k++) {
         struct hid_ep *h = &d->hid[k];
-        ring_put(&h->r, (uint32_t)(uintptr_t)h->buf, 0, (uint32_t)h->mps, (1u << 10) | (1u << 5) | (1u << 2));   /* Normal, IOC, ISP */
+        ring_put(&h->r, BUS(h->buf), 0, (uint32_t)h->mps, (1u << 10) | (1u << 5) | (1u << 2));   /* Normal, IOC, ISP */
         ring_db(slot, h->dci);
         if (h->kind == 1) n_kbd++; else n_mouse++;
         xlog("[FRF-XHCI] %s: %s ready (endpoint %d, %d bytes) -> Amiga %s%s\n", where,
@@ -775,8 +821,8 @@ static void hub_setup(int slot)
     ictx(h, 1)[2] = LE32((uint32_t)ttt << 16);
     /* as Linux's xhci_update_hub_device on an xHCI 1.0: Evaluate Context,
        Configure Endpoint if that is refused */
-    int cc = command((uint32_t)(uintptr_t)h->in, 0, (13u << 10) | ((uint32_t)slot << 24), 0);
-    if (cc != 1) cc = command((uint32_t)(uintptr_t)h->in, 0, (12u << 10) | ((uint32_t)slot << 24), 0);
+    int cc = command(BUS(h->in), 0, (13u << 10) | ((uint32_t)slot << 24), 0);
+    if (cc != 1) cc = command(BUS(h->in), 0, (12u << 10) | ((uint32_t)slot << 24), 0);
     if (cc != 1) xlog("[FRF-XHCI] hub slot %d: hub context not taken (cc %d)\n", slot, cc);
     for (int p = 1; p <= h->nports; p++)
         (void)control(slot, 0x23, 3, 8, (uint16_t)p, 0);         /* SET_FEATURE PORT_POWER */
@@ -883,7 +929,7 @@ static void on_transfer(const struct evt *e)
                 aga_virtual_mouse_update((int)(int8_t)rep[1], (int)(int8_t)rep[2], rep[0] & 7u);
                 frf_usb_mouse_seen = 1; frf_usb_mouse_buttons = rep[0];
             }
-            ring_put(&h->r, (uint32_t)(uintptr_t)h->buf, 0, (uint32_t)h->mps, (1u << 10) | (1u << 5) | (1u << 2));
+            ring_put(&h->r, BUS(h->buf), 0, (uint32_t)h->mps, (1u << 10) | (1u << 5) | (1u << 2));
             ring_db(slot, dci);
         } else {
             h->dead = 1;
@@ -935,21 +981,21 @@ static int xhci_start(void)
     for (uint32_t i = 0; i < 0x40000u / 4; i++) ((volatile uint32_t *)pool)[i] = 0;
     if (nsp > 48) { xlog("[FRF-XHCI] FAIL: %d scratchpads is more than the pool holds\n", nsp); return -1; }
     volatile uint64_t *sp = (volatile uint64_t *)(pool + P_SPARR);
-    for (int i = 0; i < nsp; i++) sp[i] = __builtin_bswap64((uint64_t)(pool + P_SPPAGES + (uint32_t)i * 4096u));
-    ((volatile uint64_t *)(pool + P_DCBAA))[0] = nsp ? __builtin_bswap64((uint64_t)(pool + P_SPARR)) : 0;
+    for (int i = 0; i < nsp; i++) sp[i] = __builtin_bswap64((uint64_t)BUS(pool + P_SPPAGES + (uint32_t)i * 4096u));
+    ((volatile uint64_t *)(pool + P_DCBAA))[0] = nsp ? __builtin_bswap64((uint64_t)BUS(pool + P_SPARR)) : 0;
     ring_init(&cmd, pool + P_CMD, NTRB_CMD);
     evt = (volatile uint32_t *)(pool + P_EVT);
     evt_deq = 0; evt_ccs = 1;
     volatile uint32_t *erst = (volatile uint32_t *)(pool + P_ERST);
-    erst[0] = LE32((uint32_t)(pool + P_EVT)); erst[1] = 0; erst[2] = LE32(NTRB_EVT); erst[3] = 0;
+    erst[0] = LE32(BUS(pool + P_EVT)); erst[1] = 0; erst[2] = LE32(NTRB_EVT); erst[3] = 0;
     __asm__ volatile("dsb sy" ::: "memory");
 
     wr32(op + 0x38, (uint32_t)max_slots);                                          /* CONFIG */
-    wr64(op + 0x30, (uint64_t)(pool + P_DCBAA));                                   /* DCBAAP */
-    wr64(op + 0x18, (uint64_t)(pool + P_CMD) | 1u);                                /* CRCR, RCS */
+    wr64(op + 0x30, (uint64_t)BUS(pool + P_DCBAA));                                   /* DCBAAP */
+    wr64(op + 0x18, (uint64_t)BUS(pool + P_CMD) | 1u);                                /* CRCR, RCS */
     wr32(rt + 0x28, 1);                                                            /* ERSTSZ */
-    wr64(rt + 0x38, (uint64_t)(pool + P_EVT));                                     /* ERDP */
-    wr64(rt + 0x30, (uint64_t)(pool + P_ERST));                                    /* ERSTBA */
+    wr64(rt + 0x38, (uint64_t)BUS(pool + P_EVT));                                     /* ERDP */
+    wr64(rt + 0x30, (uint64_t)BUS(pool + P_ERST));                                    /* ERSTBA */
     wr32(rt + 0x20, 0);                                                            /* IMAN: polled */
     wr32(op, rd32(op) | 1u);                                                       /* Run */
     for (int i = 0; i < 100 && (rd32(op + 4) & 1u); i++) mdelay(1);
@@ -985,11 +1031,17 @@ static void ready(void)
 }
 
 extern void alice_net_poll(void);
+volatile uint32_t frf_xhci_loops;                /* core 1's main loop turns: psmac_lisa.c's LED watch reads it */
 void __attribute__((noreturn)) frf_xhci_main(void)
 {
+#ifdef PSMAC
+    { extern uintptr_t frf_dma_virt; pool = frf_dma_virt; pool_off = frf_dma_virt - frf_dma_phys; }
+#else
     pool = frf_dma_phys;
+#endif
     xlog("[FRF-XHCI] Pi 4 USB-A: kernel xHCI driver (keyboard + mouse), DMA pool %p\n", (void *)pool);
-    if (pcie_find()) goto dead;
+    USB_LED(1);                                    /* started */
+    if (pcie_find()) { if (usb_last_code <= 1) USB_LED(18); goto dead; }
     {   /* The kernel owns the PCIe link and the VL805 from here. Hide the
            pcie0 alias from AmigaOS: rondoval's bcmpcie.library looks the
            controller up by that alias, so an xhci.device started by mistake
@@ -999,11 +1051,14 @@ void __attribute__((noreturn)) frf_xhci_main(void)
         static char hidden[] = "alice68,pcie0-owned-by-kernel";
         if (ap) { ap->op_name = hidden; xlog("[FRF-XHCI] pcie0 hidden from AmigaOS (frf_usb=neptune gives it back)\n"); }
     }
-    if (pcie_bringup() || pcie_enumerate()) goto dead;
+    if (pcie_bringup()) { USB_LED(3); goto dead; }
+    if (pcie_enumerate()) { USB_LED(4); goto dead; }
+    USB_LED(5);                                    /* the VL805 answers on the PCIe link */
     int rc_ = vl805_reload((volatile uint32_t *)(pool + P_MBOX));
     xlog("[FRF-XHCI] VL805 firmware reload: %s (%d)\n", rc_ ? "FAILED" : "done", rc_);
     mdelay(5);
-    if (xhci_start()) goto dead;
+    if (xhci_start()) { USB_LED(6); goto dead; }
+    USB_LED(7);                                    /* the controller runs */
 
     mdelay(100);                                   /* let the devices connect */
     for (int p = 1; p <= max_ports; p++) {
@@ -1015,11 +1070,13 @@ void __attribute__((noreturn)) frf_xhci_main(void)
         if (devs[s].used && devs[s].is_hub) hub_poll(s);
     xlog("[FRF-XHCI] boot scan done: %u keyboard(s), %u mouse/mice\n", n_kbd, n_mouse);
     frf_post_usb_devices(n_kbd, n_mouse, 0, 0);
+    USB_LED(8 + (n_kbd ? 1 : 0) + (n_mouse ? 2 : 0));  /* 8 nothing, 9 a keyboard, 10 a mouse, 11 both */
     ready();
 
     uint64_t next_hub = now_ticks();
     for (;;) {
         struct evt e;
+        frf_xhci_loops++;
         while (evt_get(&e)) {
             int type = (int)((e.ctl >> 10) & 63u);
             if (type == 32) on_transfer(&e);
@@ -1033,7 +1090,9 @@ void __attribute__((noreturn)) frf_xhci_main(void)
                 if (devs[s].used && devs[s].is_hub) hub_poll(s);
         }
         pt_service();                              /* Neptune's devices (frf_xhci_pt.c) */
+#ifndef PSMAC
         alice_net_poll();                          /* the WiFi's turn (src/alice/alice_net.c) */
+#endif                                             /* the Lisa kernel: core 3 runs it, and two cores in one coroutine stalled both (Pi 4, 18 December 2026) */
         if (frf_native_usb_reboot_requested()) {
             xlog("[FRF-XHCI] Ctrl+LeftShift+F11: host reboot\n");
             aga_reboot(0);
@@ -1045,5 +1104,12 @@ dead:
     { extern volatile int frf_usb_failed; frf_usb_failed = 1; }
     xlog("[FRF-XHCI] FAIL: USB-A ports unavailable - use frf_usb=neptune and AmigaOS's xhci.device, or the USB-C port\n");
     ready();
+#if defined(PSMAC) && defined(PSMAC_PI4_LED)
+    for (;;) { psmac_led_usb(usb_last_code); }   /* the failure's code again and again, for someone who looked away */
+#endif
+#ifdef PSMAC
+    for (;;) __asm__ volatile("wfe");                                  /* the Lisa kernel: core 3 runs the network */
+#else
     for (;;) { alice_net_poll(); __asm__ volatile("yield"); }     /* CPU1 still runs the network */
+#endif
 }

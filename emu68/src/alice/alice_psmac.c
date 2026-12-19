@@ -2403,3 +2403,4 @@ void __attribute__((noreturn)) psmac_alice_core(void)
 
 /* the testbed Ethernet owns the host frame files once it has come up */
 int psmac_alice_owns_net(void) { return tb_active > 0; }
+uintptr_t frf_dma_virt;                              /* the same pool as the kernel reaches it (psmac_xhci.c), uncached */

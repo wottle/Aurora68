@@ -561,6 +561,8 @@ static void enumerate(const char *why)
     __atomic_store_n(&bus_gen, bus_gen + 1, __ATOMIC_RELEASE);
 }
 
+extern int psmac_is_pi4(void);
+extern void __attribute__((noreturn)) psmac_xhci_main(void);
 void psmac_usb_start(void)
 {
     struct frf_dwc2_state s;
@@ -571,6 +573,7 @@ void psmac_usb_start(void)
         kprintf("[USB] off (usb=off)\n");
         return;
     }
+    if (psmac_is_pi4()) psmac_xhci_main();                 /* a Pi 4: the VL805 on PCIe, polled on this core for ever (psmac_xhci.c) */
     use_fifo = opt && !strncmp(opt, "pio", 3);
     opt = psmac_option("usb.trace");
     trace = opt && opt[0] >= '1' && opt[0] <= '9' ? opt[0] - '0' : 0;

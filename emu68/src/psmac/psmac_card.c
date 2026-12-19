@@ -194,6 +194,195 @@ static void sd_clock(uint32_t hz)
     if (div > 0x7ff) div = 0x7ff;
     w(SDCDIV, div);
 }
+
+/* ==== the Pi 4's card reader: the BCM2711's EMMC2, a standard SDHCI controller (17 December 2026) ======= */
+/* A Pi 4 has no sdhost: its card is on EMMC2 (0xfe340000, here PERI + 0x340000), which the firmware has
+   already used to read this kernel and left on its pins. Everything the sdhost code above does is done here
+   with the SDHCI registers instead, by polling (no DMA, no interrupts), one 32-bit access at a time (the
+   controller takes no narrower ones, as Linux's sdhci-iproc knows). sd_init decides which of the two to use
+   from the board type. Written from the SD Host Controller Simplified Specification and the Linux driver,
+   and not yet run on a Pi 4 when this was written. */
+#ifdef PSMAC_PI4_LED
+extern void psmac_led_code(int n);
+#define CARD_LED(n) psmac_led_code(n)
+#else
+#define CARD_LED(n) ((void)0)
+#endif
+#define EMMC2     (PERI + 0x340000u)
+#define Q_BLK     0x04
+#define Q_ARG     0x08
+#define Q_CMD     0x0c
+#define Q_RSP     0x10
+#define Q_DATA    0x20
+#define Q_PRES    0x24
+#define Q_HC      0x28
+#define Q_CLK     0x2c
+#define Q_INT     0x30
+#define Q_IE      0x34
+#define Q_ISE     0x38
+#define QI_CMD    0x0001u
+#define QI_XFER   0x0002u
+#define QI_BWR    0x0010u
+#define QI_BRR    0x0020u
+#define QI_ERR    0x8000u
+#define QR_NONE   0
+#define QR_R1     1
+#define QR_R1B    2
+#define QR_R2     3
+#define QR_R3     4
+static int sd4;                                  /* the card is read through EMMC2 (a Pi 4, 400 or CM4) */
+static uint32_t q_clkreg;                        /* the clock control word as last written (its timeout byte too) */
+static int q_wdone;                              /* a write's transfer-complete was seen, its programming not yet confirmed */
+static inline uint32_t q(uint32_t o) { return rd32le(EMMC2 + o); }
+static inline void qw(uint32_t o, uint32_t v) { wr32le(EMMC2 + o, v); }
+static int q_wait_clear(uint32_t o, uint32_t mask, uint32_t us)
+{
+    uint64_t t = cnt(), lim = frq() * us / 1000000u;
+    while (q(o) & mask) { if (cnt() - t > lim) return -1; pump(); }
+    return 0;
+}
+static void q_reset_lines(void)                  /* after an error: the command and data lines back to idle */
+{
+    qw(Q_CLK, q_clkreg | (6u << 24));
+    q_wait_clear(Q_CLK, 6u << 24, 100000);
+    qw(Q_INT, 0xffffffffu);
+}
+static int q_clock(uint32_t hz)
+{
+    const uint32_t base = 200000000u;            /* the EMMC2 clock, 200 MHz (bcm2711.dtsi) */
+    uint32_t div = hz >= base ? 0 : (base + 2u * hz - 1u) / (2u * hz);
+    if (div > 0x3ffu) div = 0x3ffu;
+    qw(Q_CLK, 0xeu << 16);                       /* clock off, the longest data timeout */
+    q_clkreg = (0xeu << 16) | ((div & 0xffu) << 8) | (((div >> 8) & 3u) << 6) | 1u;
+    qw(Q_CLK, q_clkreg);
+    uint64_t t = cnt();
+    while (!(q(Q_CLK) & 2u)) { if (cnt() - t > frq() / 10) return -1; pump(); }
+    q_clkreg |= 4u;
+    qw(Q_CLK, q_clkreg);
+    return 0;
+}
+/* one command: mode is the transfer-mode word for a data command (0 for none), blk the block word */
+static int q_cmd(uint32_t idx, uint32_t arg, int resp, uint32_t mode, int data, uint32_t *rsp)
+{
+    static const uint16_t rbits[5] = { 0x00, 0x1a, 0x1b, 0x09, 0x02 };   /* none, R1, R1b, R2, R3 */
+    if (q_wait_clear(Q_PRES, 1u | ((resp == QR_R1B || data) ? 2u : 0u), 100000)) { sd.errors++; return -1; }
+    qw(Q_INT, 0xffffffffu);
+    qw(Q_ARG, arg);
+    qw(Q_CMD, ((uint32_t)(((idx & 0x3fu) << 8) | rbits[resp] | (data ? 0x20u : 0u)) << 16) | mode);
+    uint64_t t = cnt(), lim = frq() / 5;
+    uint32_t i;
+    while (!((i = q(Q_INT)) & (QI_CMD | QI_ERR))) { if (cnt() - t > lim) { sd.errors++; q_reset_lines(); return -2; } pump(); }
+    if (i & QI_ERR) { sd.last_hsts = i; sd.errors++; q_reset_lines(); return -3; }
+    qw(Q_INT, QI_CMD);
+    if (resp == QR_R1B && !data) {               /* the card's busy: transfer complete says it is done */
+        t = cnt();
+        while (!((i = q(Q_INT)) & (QI_XFER | QI_ERR))) { if (cnt() - t > frq()) { sd.errors++; q_reset_lines(); return -4; } pump(); }
+        if (i & QI_ERR) { sd.last_hsts = i; sd.errors++; q_reset_lines(); return -3; }
+        qw(Q_INT, QI_XFER);
+    }
+    if (rsp) { rsp[0] = q(Q_RSP); if (resp == QR_R2) { rsp[1] = q(Q_RSP + 4); rsp[2] = q(Q_RSP + 8); rsp[3] = q(Q_RSP + 12); } }
+    return 0;
+}
+static int q_acmd(uint32_t idx, uint32_t arg, int resp, uint32_t *rsp)
+{
+    uint32_t r1;
+    if (q_cmd(55, sd.rca << 16, QR_R1, 0, 0, &r1)) return -1;
+    return q_cmd(idx, arg, resp, 0, 0, rsp);
+}
+static int q_init(void)
+{
+    qw(Q_CLK, 1u << 24);                         /* reset all */
+    if (q_wait_clear(Q_CLK, 1u << 24, 100000)) { CARD_LED(1); return -1; }
+    qw(Q_HC, 0x0f00u);                           /* 3.3 V, power on, a 1-bit bus */
+    udelay(20000);
+    qw(Q_IE, 0xffffffffu); qw(Q_ISE, 0);         /* every status bit visible, none to the interrupt controller */
+    if (q_clock(400000)) { CARD_LED(2); return -1; }
+    udelay(5000);
+    uint32_t rsp[4];
+    sd.rca = 0;
+    q_cmd(0, 0, QR_NONE, 0, 0, 0);
+    udelay(2000);
+    int v2 = q_cmd(8, 0x1aa, QR_R1, 0, 0, rsp) == 0 && (rsp[0] & 0xfff) == 0x1aa;
+    uint32_t t0 = ms();
+    for (;;) {
+        int e = q_acmd(41, v2 ? 0x40ff8000u : 0x00ff8000u, QR_R3, rsp);
+        if (!e && (rsp[0] & 0x80000000u)) break;
+        if (ms() - t0 > 1500) { CARD_LED(3); return -1; }
+        udelay(10000);
+    }
+    sd.ccs = (rsp[0] >> 30) & 1;
+    if (q_cmd(2, 0, QR_R2, 0, 0, rsp)) { CARD_LED(4); return -2; }
+    if (q_cmd(3, 0, QR_R1, 0, 0, rsp)) { CARD_LED(5); return -3; }
+    sd.rca = rsp[0] >> 16;
+    if (q_cmd(7, sd.rca << 16, QR_R1B, 0, 0, rsp)) { CARD_LED(6); return -4; }
+    if (q_acmd(6, 2, QR_R1, rsp) == 0) qw(Q_HC, 0x0f02u);        /* a 4-bit bus */
+    if (!sd.ccs) q_cmd(16, 512, QR_R1, 0, 0, rsp);
+    if (q_clock(25000000)) { CARD_LED(7); return -1; }
+    CARD_LED(9);
+    return 0;
+}
+static int q_status(void)
+{
+    uint32_t rsp;
+    if (q_cmd(13, sd.rca << 16, QR_R1, 0, 0, &rsp)) return -1;
+    return (int)((rsp >> 9) & 0xf);
+}
+/* n blocks to buf (n = 1: CMD17, else CMD18 with the controller's automatic CMD12) */
+static int q_read(uint32_t lba, uint8_t *buf, uint32_t n)
+{
+    if (sd.state != 1) return -1;
+    qw(Q_BLK, 512u | (7u << 12) | (n << 16));
+    if (q_cmd(n == 1 ? 17 : 18, sd.ccs ? lba : lba * 512u, QR_R1, n == 1 ? 0x10u : 0x36u, 1, 0)) return -2;
+    uint32_t *p = (uint32_t *)buf;
+    for (uint32_t b = 0; b < n; b++) {
+        uint64_t t = cnt();
+        uint32_t i;
+        pump();
+        while (!((i = q(Q_INT)) & (QI_BRR | QI_ERR))) { if (cnt() - t > frq() / 5) { sd.errors++; q_reset_lines(); return -3; } pump(); }
+        if (i & QI_ERR) { sd.last_hsts = i; sd.errors++; q_reset_lines(); return -4; }
+        qw(Q_INT, QI_BRR);
+        for (int k = 0; k < 128; k++) p[b * 128u + k] = *(volatile uint32_t *)(uintptr_t)(EMMC2 + Q_DATA);   /* raw: the bytes keep their order */
+    }
+    uint64_t t = cnt();
+    uint32_t i;
+    while (!((i = q(Q_INT)) & (QI_XFER | QI_ERR))) { if (cnt() - t > frq() / 5) { sd.errors++; q_reset_lines(); return -5; } pump(); }
+    if (i & QI_ERR) { sd.last_hsts = i; sd.errors++; q_reset_lines(); return -6; }
+    qw(Q_INT, QI_XFER);
+    sd.reads += n;
+    return 0;
+}
+/* the data of n blocks sent (CMD24, or CMD25 with the automatic CMD12); the card's programming is not waited for */
+static int q_write_send(uint32_t lba, const uint8_t *buf, uint32_t n)
+{
+    if (sd.state != 1 || sd.ro) return -1;
+    q_wdone = 0;
+    qw(Q_BLK, 512u | (7u << 12) | (n << 16));
+    if (q_cmd(n == 1 ? 24 : 25, sd.ccs ? lba : lba * 512u, QR_R1, n == 1 ? 0x00u : 0x26u, 1, 0)) return -2;
+    const uint32_t *p = (const uint32_t *)buf;
+    for (uint32_t b = 0; b < n; b++) {
+        uint64_t t = cnt();
+        uint32_t i;
+        pump();
+        while (!((i = q(Q_INT)) & (QI_BWR | QI_ERR))) { if (cnt() - t > frq() / 5) { sd.errors++; q_reset_lines(); return -3; } pump(); }
+        if (i & QI_ERR) { sd.last_hsts = i; sd.errors++; q_reset_lines(); return -4; }
+        qw(Q_INT, QI_BWR);
+        for (int k = 0; k < 128; k++) *(volatile uint32_t *)(uintptr_t)(EMMC2 + Q_DATA) = p[b * 128u + k];
+    }
+    return 0;
+}
+static int q_write_poll(void)                    /* 1 done, 0 still programming, < 0 failed */
+{
+    uint32_t i = q(Q_INT);
+    if (i & QI_ERR) { sd.last_hsts = i; sd.errors++; q_reset_lines(); return -1; }
+    if (!q_wdone) { if (!(i & QI_XFER)) return 0; q_wdone = 1; }
+    int s = q_status();
+    if (s < 0) return -2;
+    if (s != 4) return 0;
+    q_wdone = 0;
+    sd.writes++;
+    return 1;
+}
+
 /* mac.cardfail=early|all (testbed): the card does not answer, as a missing or broken one does (the same
    1.5 s of ACMD41 first): "early" only for the early look on core 0, which card_start then retries,
    "all" for every start. The boot must go on without the card's files. */
@@ -211,6 +400,12 @@ static int sd_init(void)
         kprintf("[CARD] mac.cardfail=%s: the card does not answer (as a missing one: 1.5 s)\n", psmac_option("mac.cardfail"));
         udelay(1500000);
         return -1;
+    }
+    {
+        uint64_t midr;
+        __asm__ volatile("mrs %0, MIDR_EL1" : "=r"(midr));
+        sd4 = ((midr >> 4) & 0xfffu) == 0xd08u;             /* a Cortex-A72: the BCM2711 (Pi 4, 400, CM4); a Pi 3's A53 is 0xd03 */
+        if (sd4) return q_init();
     }
     sd_pins();
     w(SDVDD, 0); w(SDCMD, 0); w(SDARG, 0); w(SDTOUT, 0xf00000u); w(SDCDIV, 0);
@@ -250,6 +445,7 @@ static int sd_init(void)
 static int sd_status(void)
 {
     uint32_t rsp;
+    if (sd4) return q_status();
     if (sd_cmd(13, sd.rca << 16, 0, &rsp)) return -1;
     return (int)((rsp >> 9) & 0xf);
 }
@@ -260,6 +456,7 @@ static int fsm_wait(uint32_t us)
 }
 static int sd_read(uint32_t lba, uint8_t *buf)
 {
+    if (sd4) return q_read(lba, buf, 1);
     if (sd.state != 1) return -1;
     w(SDHBCT, 512); w(SDHBLC, 1);
     if (sd_cmd(17, sd.ccs ? lba : lba * 512u, CMD_READ, 0)) return -2;
@@ -279,6 +476,7 @@ static int sd_read(uint32_t lba, uint8_t *buf)
 static int sd_read_multi(uint32_t lba, uint8_t *buf, uint32_t n)
 {
     if (n == 1) return sd_read(lba, buf);
+    if (sd4) return q_read(lba, buf, n);
     if (sd.state != 1) return -1;
     w(SDHBCT, 512); w(SDHBLC, n);
     if (sd_cmd(18, sd.ccs ? lba : lba * 512u, CMD_READ, 0)) return -2;
@@ -302,6 +500,7 @@ static int sd_read_multi(uint32_t lba, uint8_t *buf, uint32_t n)
 /* a write in two halves: the data goes out now, the card's programming is waited for by polling */
 static int sd_write_start(uint32_t lba, const uint8_t *buf)
 {
+    if (sd4) return q_write_send(lba, buf, 1);
     if (sd.state != 1 || sd.ro) return -1;
     w(SDHBCT, 512); w(SDHBLC, 1);
     if (sd_cmd(24, sd.ccs ? lba : lba * 512u, CMD_WRITE, 0)) return -2;
@@ -316,6 +515,7 @@ static int sd_write_start(uint32_t lba, const uint8_t *buf)
 /* 1 done, 0 still programming, < 0 failed */
 static int sd_write_poll(void)
 {
+    if (sd4) return q_write_poll();
     uint32_t f = EDM_FSM(r(SDEDM));
     if (f != FSM_DATA && f != FSM_IDENT) return 0;
     uint32_t h = r(SDHSTS);
@@ -2328,7 +2528,6 @@ static void card_start(void)
     { const char *o = psmac_option("mac.cardslow"); if (o) { uint32_t v = 0; while (*o >= '0' && *o <= '9') v = v * 10 + (uint32_t)(*o++ - '0'); card_slow_us = v; kprintf("[CARD] mac.cardslow=%u: %u us more per sector read (a slow card, for the testbed)\n", v, v); } }
     const char *o = psmac_option("mac.card");
     if (o && o[0] == 'o' && o[1] == 'f') { sd.state = -2; pair_state = -1; kprintf("[CARD] off (mac.card=off)\n"); return; }
-    if (alice_pi_is_2711()) { sd.state = -1; pair_state = -1; kprintf("[CARD] the Pi 4's card controller is not supported yet: nothing saved\n"); return; }
     sd.ro = o && o[0] == 'r' && o[1] == 'o';
     int e = early_done ? early_init_rc : sd_init();
     if (e) { sd.state = -1; pair_state = -1; kprintf("[CARD] the SD card does not answer on the sdhost controller (%d, status %x)\n", e, sd.last_hsts); return; }
@@ -2583,7 +2782,7 @@ int psmac_card_early(void)
     if (early_done) return early_init_rc || early_mount_rc ? -1 : 0;
     if (early_failed) return -1;
     const char *o = psmac_option("mac.card");
-    if ((o && o[0] == 'o' && o[1] == 'f') || alice_pi_is_2711()) return -1;   /* card_start says why */
+    if ((o && o[0] == 'o' && o[1] == 'f')) return -1;   /* card_start says why */
     uint64_t t0 = early_t0 = cnt();
     early_phase = 1;
     early_init_rc = sd_init();
@@ -2709,6 +2908,12 @@ static void rec_unlock(void) { card_lock_core3 = 0; spinlock_release(&card_lock)
    the first failure switches to sd_write per sector for the rest of the start, and says so. */
 static int sd_write_multi(uint32_t lba, const uint8_t *buf, uint32_t n)
 {
+    if (sd4) {
+        int e = q_write_send(lba, buf, n);
+        uint32_t t0 = ms();
+        while (!e) { int k = q_write_poll(); if (k == 1) break; if (k < 0 || ms() - t0 > 3000) e = -6; pump(); }
+        return e;
+    }
     if (sd.state != 1 || sd.ro) return -1;
     w(SDHBCT, 512); w(SDHBLC, n);
     if (sd_cmd(25, sd.ccs ? lba : lba * 512u, CMD_WRITE, 0)) return -2;

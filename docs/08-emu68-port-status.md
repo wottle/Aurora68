@@ -9091,3 +9091,51 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      (`reset_poll`) that was left alone.
    - *Update, 17 December 2026:* the owner ran this branch with the Lisa Mini Pi launcher on a Pi 3B and reports that it
      works. The individual checks above were not recorded.
+
+196. **The Lisa on a Raspberry Pi 4B, first run (17 and 18 December 2026, branch `pi4`).** The owner's Pi 4B (Raspberry Pi
+   OS on its card, the Lisa Mini Pi launcher's `tryboot` layout: `aurora68/` and `tryboot.txt`) started this kernel with
+   `0 tryboot` and the Lisa's ROMs in the container. What was found, in order:
+   - *The firmware side works on a Pi 4:* `os_prefix=aurora68/` and the one-shot restart are honoured, and a power cycle
+     returns to Linux.
+   - *Nothing on HDMI1, the Lisa on HDMI0.* With the monitor on the port further from the USB-C power connector the
+     firmware's rainbow square stayed; on the port beside it the Lisa's boot screen appeared. The LED (below) showed the
+     kernel was running on both.
+   - *A debugging aid for a Pi with no serial cable:* `cmake -DPSMAC_PI4_LED=ON` (psmac_boot.c) blinks the ACT LED
+     (GPIO 42) the number of each `psmac_boot_mark` as it is passed, and flickers fast on a fatal exception; the card
+     code adds codes of its own (three quick flickers, then n slow blinks; 9 = the card initialised). Not for a Pi 3.
+   - *The card:* psmac_card.c had two guards that refused a BCM2711 (`card_start` and the early look); the kernel had no
+     Pi 4 card reader. A polled SDHCI driver for the EMMC2 controller (`PERI + 0x340000`, `q_init`, `q_read`,
+     `q_write_send`, `q_write_poll`) now sits beneath the same FAT code; a Cortex-A72 (MIDR part 0xd08) selects it. With
+     `mac.card=ro` (reads only) on the first run it read the owner's ProFile, and Lisa OS started from it.
+   - *Lisa error 10701* on that first run was the 2 MiB default memory with an Office System built for more: the Pi 3's
+     `lisa.ram=128` and `lisa.screen=1024x768` had not been put in the Pi 4's cmdline.txt.
+   - *Reached: the Lisa Office System's desktop on a Pi 4B,* by the owner's report (17/18 December 2026), with the card
+     read-only. *Not done, not tested:* writes to the card (the ProFile's blocks, pairings, the log: the new write code
+     has not run), any USB device (the Pi 4's ports are behind the VL805 on PCIe; `psmac_usb.c` drives only the Pi 3's DWC2,
+     so no keyboard or mouse), Bluetooth, WiFi, sound, the restart back to Linux (`lisa.off=restart`), and the speed.
+   - *Resolution:* the owner reports the desktop at 1024x768 (`lisa.screen=1024x768`; the boot ROM's screen, before Lisa OS
+     starts, is shown at the original size).
+
+197. **The Pi 4B's USB, and what it took (18 December 2026, branch `pi4`).** The owner's mouse and keyboard work on the Pi 4B in the Lisa
+   mode, through Alice68's xHCI driver (`emu68/src/alice/xhci/frf_xhci.c`, GPL-2.0-only, kept as it was where it could be) on core 1, polled:
+   `psmac_xhci.c` carves its DMA pool and `psmac_usb.c` starts it when `MIDR_EL1` says a Cortex-A72. Found on the way:
+   - *The PCIe inbound window stops at 3 GiB.* The kernel's own heap is at the top of RAM (a 4 GB Pi: `f8200000`), and a pool there was
+     unreachable: the controller ran and its command ring never answered ("command ring NOT answering"). The pool is now 2 MiB taken from
+     the end of the first block of system memory (`sys_memory[0]`, below 1 GiB), mapped uncached at `0xffffffe900000000` (kernel space, which
+     the Mac MMU shim never unmaps) and given to the controller by its physical address (`BUS()` in frf_xhci.c). The VL805's firmware reload through the mailbox
+     (tag 0x30058, under `vc_mbox_lock`) reports done on that pool; before, it failed with -4.
+   - *The first stalls.* Core 1's USB loop called `alice_net_poll()`, which core 3 runs as well in the Lisa kernel; the two cores stalled
+     together (an LED report of 7: cores 1 and 3 still, 0 running). Core 1 no longer calls it. The longest run since was the owner's, on
+     the day, with no stall (not a proof). *One stall remains unexplained:* the Lisa's own clock stopped at 238 s (`+0 ms a second`) with
+     the picture and the log still going; the heartbeat now says what core 0's loop is doing (`loop running | sleeping until real time |
+     OFF`) and `-DPSMAC_PI4_LED=ON` has core 2 pulse the ACT LED with which cores are standing still (1 all moving, +1 core 0, +2 core 1,
+     +4 core 3).
+   - *The Pi 4's card* (item 196) writes too: the ProFile's blocks, `lisa-clock.txt` and `aurora68.log` (`mac.logsave=30`) went to it; the
+     SDHCI write code has run on one Pi, for a few hours.
+   - *Taller pixels at 1024x768* (`lisa.screen=1024x512,tall`): the stretch repeated every second Lisa row, so a stroke of text was one or two
+     rows tall by turns. `lisa.vfilter` (on by default where the pixels are tall; `lisa.vfilter=off` for the old rows) shows each pair of Lisa rows as three:
+     the first, the average, the second. The owner's report: "it looks really good".
+   - *`lisa.off=restart` and the Pi 4:* the owner turned the Lisa off and the Pi did not return to Linux. Its cmdline.txt, made by hand, had
+     no `lisa.off=restart`; it has not been run with it yet.
+   - *Not done:* Bluetooth, WiFi, sound, the Lisa's network card, USB sticks, the Pi 400 and the CM4; the Lisa Mini Pi launcher's card and
+     its installer still refuse a Pi 4.

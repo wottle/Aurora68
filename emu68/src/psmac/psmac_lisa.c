@@ -187,6 +187,11 @@ static int desk_tall;                       /* its pixels the Lisa's shape, not 
 static uint32_t view_w = LISA_W;            /* what the Lisa shows now */
 static uint32_t view_h = LISA_H;
 static uint32_t view_bytes = ROW_BYTES;     /* a line of it */
+/* what core 0's loop is doing, for the heartbeat (18 December 2026: the Pi 4's Lisa stopped at 238 s with its clock at +0 ms a second
+ * and nothing to say whether the Lisa had turned itself off or the loop slept for good): 1 running the 68000, 2 sleeping until
+ * real time catches up, 3 the Lisa is off (the power switch), 0 not yet */
+static volatile uint32_t loop_state;
+static int view_filter;                     /* lisa.vfilter (default on): the stretched rows are averages (below, renderRow) */
 static int view_tall = 1;                   /* the Lisa's own tall pixels: three rows for two */
 static uint8_t shown[VIEW_BYTES_MAX];
 static uint8_t row_valid[VIEW_ROWS_MAX];
@@ -2374,9 +2379,11 @@ static void run(void)
                     psmac_pi_restart("the Lisa turned itself off (lisa.off=restart), the card still busy after 10 s");
                 }
             }
+            loop_state = 3;
             __asm__ volatile("wfe");
             continue;
         }
+        loop_state = 1;
         if (speed != machine->speed16) {
             lisaSetSpeed(machine, speed);
             speed_running = speed;
@@ -2397,6 +2404,7 @@ static void run(void)
         uint64_t now = psmac_counter();
         if (now < target) {
             uint64_t before = now;
+            loop_state = 2;
             while (now < target && now >= before) {
                 __asm__ volatile("wfe");
                 now = psmac_counter();
@@ -2613,37 +2621,78 @@ static void drawPanel(void)
     panelText(panel_pixels, 24, 98, "The Lisa's clocks keep their time.", 0);
 }
 
-/* One of the Lisa's rows into the buffer's one or two rows, the panel over it where it is open; pairs, the row's
- * colours (lisaColourPlane), or 0 for black and white */
-static void convertRow(const uint8_t *bits, const uint16_t *pairs, uint32_t y)
+/* A pixel of one of the Lisa's rows as a colour: the panel over it where it is open; pairs, the row's colours
+ * (lisaColourPlane), or 0 for black and white */
+static uint32_t rowRgb(const uint8_t *bits, const uint16_t *pairs, const uint32_t *palette, uint32_t y, uint32_t x)
 {
-    uint32_t first = view_tall ? y * 3 / 2 : y;
-    uint32_t end = view_tall ? (y + 1) * 3 / 2 : y + 1;
-    int in_panel = panel_open && y >= PANEL_Y && y < PANEL_Y + PANEL_H;
+    int on = (bits[x >> 3] >> (7 - (x & 7))) & 1;
+
+    if (panel_open && y >= PANEL_Y && y < PANEL_Y + PANEL_H && x >= PANEL_X && x < PANEL_X + PANEL_W) {
+        return panel_pixels[(y - PANEL_Y) * PANEL_W + x - PANEL_X] ? 0 : 0xffffffu;
+    }
+    if (pairs != 0) {
+        return lisaColourOf(palette, pairs[x], on);
+    }
+    return on ? 0 : 0xffffffu;
+}
+
+/* lisa.vfilter, on by default and off with lisa.vfilter=off (18 December 2026, on the owner's photo of a 1024x768 monitor: with three rows shown for two, every
+ * second Lisa row was shown twice, so a horizontal stroke of text was one row tall in one place and two in the next).
+ * The Lisa's rows 2m and 2m+1 are shown as three: 2m as it is, 2m+1 as it is, and between them their average: a
+ * stroke is one and a half rows tall wherever it falls, at the price of a grey row where two rows differ. */
+/* One of the buffer's rows from Lisa row ya, or the average of ya and yb where they differ */
+static void renderRow(uint32_t out_y, const uint8_t *screen, const uint16_t *plane, uint32_t ya, uint32_t yb)
+{
+    uint8_t *row = frame + (size_t)(out_y + frame_y) * frame_pitch + (size_t)frame_x * (frame_depth / 8);
     const uint32_t *palette = lisaColourPalette(machine);
+    const uint8_t *bits_a = screen + (size_t)ya * view_bytes;
+    const uint8_t *bits_b = screen + (size_t)yb * view_bytes;
+    const uint16_t *pairs_a = plane != 0 ? plane + (size_t)ya * view_w : 0;
+    const uint16_t *pairs_b = plane != 0 ? plane + (size_t)yb * view_w : 0;
 
-    for (uint32_t out_y = first; out_y < end; out_y++) {
-        uint8_t *row = frame + (size_t)(out_y + frame_y) * frame_pitch + (size_t)frame_x * (frame_depth / 8);
+    for (uint32_t x = 0; x < view_w; x++) {
+        uint32_t rgb = rowRgb(bits_a, pairs_a, palette, ya, x);
 
-        for (uint32_t x = 0; x < view_w; x++) {
-            int on = (bits[x >> 3] >> (7 - (x & 7))) & 1;
-            uint32_t rgb;
+        if (yb != ya) {
+            uint32_t other = rowRgb(bits_b, pairs_b, palette, yb, x);
 
-            if (in_panel && x >= PANEL_X && x < PANEL_X + PANEL_W) {
-                rgb = panel_pixels[(y - PANEL_Y) * PANEL_W + x - PANEL_X] ? 0 : 0xffffffu;
-            } else if (pairs != 0) {
-                rgb = lisaColourOf(palette, pairs[x], on);
-            } else {
-                rgb = on ? 0 : 0xffffffu;
-            }
-            if (frame_depth == 32) {
-                /* the firmware's byte order, as psmac_display.c's put() */
-                ((uint32_t *)row)[x] = LE32(frame_swap ? (rgb & 0xff00) | (rgb >> 16 & 0xff) | (rgb & 0xff) << 16 : rgb);
-            } else {
-                ((uint16_t *)row)[x] = LE16((uint16_t)((rgb >> 8 & 0xf800) | (rgb >> 5 & 0x07e0) | (rgb >> 3 & 0x001f)));
-            }
+            rgb = ((rgb & 0xfefefeu) >> 1) + ((other & 0xfefefeu) >> 1) + (rgb & other & 0x010101u);
         }
-        arm_flush_cache((uintptr_t)row, view_w * (frame_depth / 8));
+        if (frame_depth == 32) {
+            /* the firmware's byte order, as psmac_display.c's put() */
+            ((uint32_t *)row)[x] = LE32(frame_swap ? (rgb & 0xff00) | (rgb >> 16 & 0xff) | (rgb & 0xff) << 16 : rgb);
+        } else {
+            ((uint16_t *)row)[x] = LE16((uint16_t)((rgb >> 8 & 0xf800) | (rgb >> 5 & 0x07e0) | (rgb >> 3 & 0x001f)));
+        }
+    }
+    arm_flush_cache((uintptr_t)row, view_w * (frame_depth / 8));
+}
+
+/* One of the Lisa's rows into the buffer's one or two rows (three for two with view_tall); the neighbouring row's
+ * average too, with lisa.vfilter=on */
+static void convertRow(const uint8_t *screen, const uint16_t *plane, uint32_t y)
+{
+    if (view_tall && view_filter) {
+        if ((y & 1) == 0) {
+            renderRow(y * 3 / 2, screen, plane, y, y);                              /* 3m: the row itself */
+            if (y + 1 < view_h) {
+                renderRow(y * 3 / 2 + 1, screen, plane, y, y + 1);                  /* 3m+1: with the next */
+            } else {
+                renderRow(y * 3 / 2 + 1, screen, plane, y, y);
+            }
+        } else {
+            renderRow(y * 3 / 2, screen, plane, y - 1, y);                          /* 3m+1: with the one before */
+            renderRow(y * 3 / 2 + 1, screen, plane, y, y);                          /* 3m+2: the row itself */
+        }
+        return;
+    }
+    {
+        uint32_t first = view_tall ? y * 3 / 2 : y;
+        uint32_t end = view_tall ? (y + 1) * 3 / 2 : y + 1;
+
+        for (uint32_t out_y = first; out_y < end; out_y++) {
+            renderRow(out_y, screen, plane, y, y);
+        }
     }
 }
 
@@ -2686,7 +2735,7 @@ static void displayService(void)
         memcpy(kept, bits, view_bytes);
         row_valid[y] = 1;
         row_colour[y] = colour;
-        convertRow(bits, plane != 0 ? plane + (size_t)y * view_w : 0, y);
+        convertRow(screen, plane, y);
         if (psmac_counter() - now > frequency / 3000) {     /* a third of a millisecond, then USB's turn */
             next_frame = now;
             break;
@@ -3526,6 +3575,45 @@ void psmac_lisa_core1(void)
     psmac_usb_core1();
 }
 
+#ifdef PSMAC_PI4_LED
+/* A debugging aid for a Pi 4 that stops with no serial cable (18 December 2026): core 2, which survives many hangs, pulses the ACT
+ * LED once a second per count: 1 everything moves, +1 the Lisa's own clock is standing still, +2 core 1 (USB) is, +4 core 3 (the
+ * picture, the input, the card) is. An LED that stops changing means core 2 has stopped as well. */
+extern volatile uint32_t frf_xhci_loops;
+extern void psmac_led_level(int on);
+static void ledWatch(uint64_t now, uint64_t frequency)
+{
+    static uint64_t sampled, c0_before;
+    static uint32_t c1_before, c3_before;
+    static unsigned pulses = 1;
+    static int lit = -1;
+
+    if (!__atomic_load_n(&services_ready, __ATOMIC_ACQUIRE) || machine == 0) {
+        return;
+    }
+    if (sampled == 0 || now - sampled >= frequency) {
+        uint64_t c0 = machine->cycles;
+        uint32_t c1 = frf_xhci_loops, c3 = frames;
+        int s0 = sampled != 0 && c0 == c0_before && machine->cops.power;
+        int s1 = c1_before != 0 && c1 == c1_before;
+        int s3 = sampled != 0 && c3 == c3_before;
+
+        pulses = 1 + (s0 ? 1 : 0) + (s1 ? 2 : 0) + (s3 ? 4 : 0);
+        c0_before = c0;
+        c1_before = c1;
+        c3_before = c3;
+        sampled = now;
+    }
+    uint32_t phase = (uint32_t)(now * 1000 / frequency % 3000);
+    int want = phase < pulses * 300 && phase % 300 < 120;
+
+    if (want != lit) {
+        lit = want;
+        psmac_led_level(want);
+    }
+}
+#endif
+
 /* Core 2, one turn of its loop (psmac_bus.c sends the serial log between turns): the heartbeat */
 void psmac_lisa_core2(void)
 {
@@ -3534,6 +3622,9 @@ void psmac_lisa_core2(void)
     uint64_t now = psmac_counter();
     uint64_t frequency = counterFrequency();
 
+#ifdef PSMAC_PI4_LED
+    ledWatch(now, frequency);
+#endif
     psmac_native_watch();       /* stops a native ARM call that runs past lisa.native.limit (psmac_native.c) */
     if (now < next) {
         __asm__ volatile("yield");
@@ -3548,9 +3639,10 @@ void psmac_lisa_core2(void)
     }
     uint64_t cycles = machine->cycles;
     kprintf("[LISA] heartbeat: %u s of Lisa time (+%u ms a second), PC %06x, the processor at %u/16, busy %u %%, "
-            "%u ms lost | %u keys, %u mouse moves, %u dropped | %u frames\n",
+            "%u ms lost | %u keys, %u mouse moves, %u dropped | %u frames | loop %s\n",
             (uint32_t)(cycles / LISA_CPU_HZ), (uint32_t)((cycles - last_cycles) * 1000 / LISA_CPU_HZ / HEARTBEAT_SECONDS),
-            lisaCpuPc(), speed_running, busy_percent, (uint32_t)lost_ms, keys_given, mouse_given, dropped, frames);
+            lisaCpuPc(), speed_running, busy_percent, (uint32_t)lost_ms, keys_given, mouse_given, dropped, frames,
+            loop_state == 1 ? "running" : loop_state == 2 ? "sleeping until real time" : loop_state == 3 ? "OFF (the Lisa's power is off)" : "not started");
     if (profile_handle >= 0 || floppy_count != 0) {
         int32_t in = floppy_in;
         kprintf("[LISA] disks: %s in the drive | ProFile %u blocks read, %u written, %u sectors to the card%s | "
@@ -3656,6 +3748,7 @@ int psmac_lisa_boot(void *image, uint32_t size)
     /* lisa.ram=N (14 December 2026): 3 to 128 MiB in place of the Lisa's 2, for a Lisa OS built with the memory
      * rules (tools/lisa/edits/mem.edits, docs/29-lisa-source.md section 5), which will not start with 2; Apple's
      * own Lisa OS and the boot ROM see the first 2 MiB whatever is given here */
+    view_filter = !optionIs("lisa.vfilter", "off");     /* on unless lisa.vfilter=off (it only acts where the pixels are tall) */
     uint32_t ram_megabytes = LISA_RAM_MAX >> 20;
     const char *ram_option = psmac_option("lisa.ram");
     if (ram_option != 0) {
