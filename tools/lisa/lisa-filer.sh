@@ -75,6 +75,9 @@ edits="--edits $top/tools/lisa/edits/filer.edits"
 [ "$colour" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/colour-icons.edits"
 changed=0
 [ "$desktop" = 0 ] && [ "$colour" = 0 ] || changed=1
+# Shut down Lisa in the Housekeeping menu (16 December 2026, docs/28-lisa.md section 85) with every build but the one
+# compared with the release
+[ "$changed" = 0 ] || edits="$edits --edits $top/tools/lisa/edits/shut-down.edits"
 # a file of the release by its folder and its name, whatever case the copy has it in
 rel() {
     found=$(ls "$src/$1" 2> /dev/null | grep -i -x "$2" | head -n 1)

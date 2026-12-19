@@ -1,0 +1,3 @@
+# script, the file of Apple's release it changes, that file's lines and its SHA-256
+APBG-BG1.TEXT.ed	APPS/APBG/apbg-BG1.TEXT.unix.txt	1858	aae211583c76b7684cc176dec388378a9d58d52ace1f7d96a2a2a96c7cc761bc
+APBG-TTL.TEXT.ed	APPS/APBG/apbg-TTL.TEXT.unix.txt	1890	3e51d917f1f55718f9c0b0f3cc2d74fc785d6d4b2ec439cddeac204d86f58e41

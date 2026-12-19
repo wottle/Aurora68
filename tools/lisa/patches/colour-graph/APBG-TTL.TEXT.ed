@@ -1,0 +1,54 @@
+278c
+  IF BGPrintFlag THEN BackColor(theColor)             { the printer, as before }
+  ELSE IF A68BgTint(theColor) THEN BEGIN              { Aurora68: and the screen }
+     BackColor(theColor); A68BgOn := 6868 END
+  ELSE IF A68BgOn = 6868 THEN BEGIN                   { white again after a series' colour }
+     BackColor(whiteColor); A68BgOn := 0 END;
+.
+275a
+{ Aurora68, 16 December 2026: may the screen have the back colour that the printer has? docs/28 section 86 }
+FUNCTION A68BgThere: INTEGER; EXTERNAL;
+FUNCTION A68BgCall(reg, value: INTEGER): INTEGER; EXTERNAL;
+
+FUNCTION A68BgTint(theColor: LongInt): BOOLEAN;
+VAR save: GrafPtr;
+   port: GrafPort;
+   bits: ARRAY [1..2] OF INTEGER;                     { 16 by 2 pixels of our own }
+   map: BitMap;
+   r: Rect;
+BEGIN
+A68BgTint := FALSE;
+IF BGCutFlag THEN EXIT(A68BgTint);                     { the Clipboard's picture stays as it was }
+IF (theColor = blackColor) OR (theColor = whiteColor) THEN EXIT(A68BgTint);
+IF A68BgThere <> 1 THEN EXIT(A68BgTint);               { a real Lisa: the call would end the program }
+IF A68BgCall(26, 0) <> 256 THEN EXIT(A68BgTint);       { no colour plane }
+IF A68BgCall(30, 0) <> 1 THEN EXIT(A68BgTint);         { colour switched off }
+IF A68BgLib <> 6868 THEN
+  BEGIN                                               { erased in red: Apple's LisaGraf sets the bits }
+  bits[1] := -1;
+  bits[2] := -1;
+  map.baseAddr := @bits;
+  map.rowBytes := 2;
+  SetRect(map.bounds, 0, 0, 16, 2);
+  GetPort(save);
+  OpenPort(@port);
+  SetPortBits(map);
+  SetRect(r, 0, 0, 16, 2);
+  BackColor(redColor);
+  EraseRect(r);
+  IF (bits[1] = 0) AND (bits[2] = 0) THEN A68BgLib := 6868;
+  ClosePort(@port);
+  SetPort(save);
+  END;
+A68BgTint := A68BgLib = 6868;
+END;
+
+.
+251a
+
+{ Aurora68, 16 December 2026: the back colour on the screen, docs/28-lisa.md section 86 }
+VAR A68BgLib: INTEGER;          { 6868 once LisaGraf is seen to leave a colour's bits clear }
+.
+139a
+  A68BgOn : INTEGER;           { Aurora68: 6868 while the screen's back colour is a series' colour }
+.

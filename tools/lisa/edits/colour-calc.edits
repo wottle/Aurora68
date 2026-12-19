@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# colour-calc.edits - LisaCalc's negative numbers in red on Aurora68's screen (docs/28-lisa.md, section 88):
+# rules for tools/lisa/lisaedit.py on the table editor in the second system library, SYS2LIB, taken by
+# tools/lisa/lisa-sys2lib.sh. The lines the rules are placed by are known only by their line numbers and hashes;
+# the new lines are ours.
+#
+# Backstory (17 December 2026). After LisaGraph and LisaDraw the owner said "LisaCalc next". LisaCalc has no
+# colours of its own, and does not draw its cells itself: the table editor in SYS2LIB does (shoCell, which
+# LisaGraph's and LisaList's tables use too). The colour chosen is the one a spreadsheet's user knows: a number
+# below zero in red. shoCell asks the matrix for the cell's text and hands it to the field editor; with these
+# rules it looks at that text first. Text made only of digits and the characters a number is shown with (space,
+# $ % , . + - ( ) E e) is a negative number when a minus sign or an opening bracket comes before its first digit.
+# Such a cell is drawn in red, with the pointer hidden and the plane told so (register 28, section 62), only on
+# Aurora68 (the probe), only where the colour plane is offered (register 26 reads 256) and switched on (register
+# 30 reads 1), and only on the screen (never for the printer). Everything else, and everything on a real Lisa, on
+# an emulator without the plane or with colour off, is drawn exactly as before. The two calls are in
+# tools/lisa/lisacalc/a68te.text, linked into the same segment.
+
+file LIBTE/SHOCELL.TEXT
+
+# the two calls, before shoCell
+before 5 1 1278538f43c52590
+|{ Aurora68, 17 December 2026: negative numbers in red, docs/28-lisa.md section 88 }
+|     function ZA68TeTh: integer; external;
+|     function ZA68TeCa(reg, value: integer): integer; external;
+|
+
+# shoAsFld's own words for it
+before 89 1 a8d0e5d3da389092
+|           var a68Red, a68Neg, a68Dig, a68Bad: boolean;    { Aurora68: docs/28 section 88 }
+|               a68I, a68Ch, a68R: integer;
+
+# shoAsFld: is the text a negative number, to be shown on the screen in red?
+before 122 1 bd9dfa107793d82a
+|                 a68Red := false;                                  { Aurora68: docs/28 section 88 }
+|                 a68Neg := false;
+|                 a68Dig := false;
+|                 a68Bad := false;
+|                 for a68I := 0 to curLen - 1 do begin
+|                    a68Ch := curValue^^[a68I];
+|                    if (a68Ch >= 48) and (a68Ch <= 57) then a68Dig := true
+|                    else if (a68Ch = 45) or (a68Ch = 40) then begin
+|                       if not a68Dig then a68Neg := true;
+|                    end else if not (a68Ch in [32, 36, 37, 41, 43, 44, 46, 69, 101]) then a68Bad := true;
+|                 end;
+|                 if a68Neg then if a68Dig then if not a68Bad then
+|                    if thePort^.portBits.baseAddr = screenBits.baseAddr then
+|                       if ZA68TeTh = 1 then if ZA68TeCa(26, 0) = 256 then
+|                          if ZA68TeCa(30, 0) = 1 then a68Red := true;
+|                 if a68Red then begin
+|                    HideCursor;
+|                    ForeColor(redColor);
+|                    a68R := ZA68TeCa(-32740, 1);
+|                 end;
+
+# and black again after it, the pointer shown
+after 125 1 fd505754b6b02474
+|                 if a68Red then begin
+|                    ForeColor(blackColor);
+|                    ShowCursor;
+|                 end;

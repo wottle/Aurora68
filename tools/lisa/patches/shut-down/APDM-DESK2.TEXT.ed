@@ -1,0 +1,7 @@
+383a
+        mA68Off:                                { Aurora68: Shut down Lisa, as the power switch }
+           BEGIN
+           appleOff := FALSE;
+           ShutDown;
+           END;
+.

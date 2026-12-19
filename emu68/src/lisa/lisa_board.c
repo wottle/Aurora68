@@ -3248,6 +3248,28 @@ static void colourDrawApply(struct LisaMachine *m, struct LisaColourDraw *d)
     }
 }
 
+/* 17 December 2026: whether any pixel a shape may cover on the screen has a pair other than black on white. A
+ * shape drawn in a pattern copy mode changes only some of its pixels, and gives the pair only to those (colour
+ * QuickDraw gives it to all of them); where a pair is set or one is under it, the shape is drawn twice (section 89) */
+static int colourAnyPair(const struct LisaMachine *m, const struct LisaColourDraw *d)
+{
+    const struct LisaColourBits *b = &d->dst;
+
+    if (!b->screen) {
+        return 0;
+    }
+    for (int v = d->clip[0]; v < d->clip[2]; v++) {
+        const uint16_t *row = m->colour_plane + (uint32_t)colourDstY(b, v) * (uint32_t)m->colour_w;
+
+        for (int h = d->clip[1]; h < d->clip[3]; h++) {
+            if (row[colourDstX(b, h)] != LISA_COLOUR_PLAIN) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* a call begun: 1 when its end is wanted */
 static int colourDrawBegin(struct LisaMachine *m, unsigned kind, uint32_t params, uint32_t port)
 {
@@ -3396,6 +3418,21 @@ static int colourDrawBegin(struct LisaMachine *m, unsigned kind, uint32_t params
     d->at = m->cycles;
     m->colour_depth++;
     m->colour_draws++;
+    if (kind == LISA_DRAW_ARC && d->mode >= 8 && (d->mode & 3) == 0 && d->snap != 0
+        && (d->pair != LISA_COLOUR_PLAIN || colourAnyPair(m, d))) {
+        return 2;               /* twice: the shape first with its pattern turned over (docs/28 section 89) */
+    }
+    return 1;
+}
+
+/* LisaGraf drew the shape once with its pattern turned over: what is there now is what the call starts from */
+static int colourDrawAgain(struct LisaMachine *m, uint32_t params)
+{
+    params &= 0xffffffu;
+    if (m->colour_depth == 0 || m->colour_draw[m->colour_depth - 1].params != params) {
+        return 0;
+    }
+    m->colour_draw[m->colour_depth - 1].snap = (uint8_t)colourSnap(m, &m->colour_draw[m->colour_depth - 1]);
     return 1;
 }
 
@@ -3426,6 +3463,9 @@ static int colourDraw(struct LisaMachine *m, uint32_t value, uint32_t params, ui
     }
     if (phase == 2) {
         return colourDrawEnd(m, params);
+    }
+    if (phase == 3) {
+        return colourDrawAgain(m, params);
     }
     return 0;
 }

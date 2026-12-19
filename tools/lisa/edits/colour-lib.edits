@@ -129,7 +129,7 @@ after 34 1 b51520333ee9b8e7
 |        MOVE.L  #$4136383F,D0                   ;A68: 'A68?'
 |        .WORD   $C140                           ;A68: EXG D0,D0, THE PROBE
 |        CMP.L   #$41363821,D0                   ;A68: 'A68!' ON AURORA68 ONLY
-|        BNE.S   @9                              ;A68: NOT THERE, AS APPLE MADE IT
+|        BNE     @9                              ;A68: NOT THERE, AS APPLE MADE IT
 |        LEA     20(SP),A0                       ;A68: THE PARAMETERS
 |        MOVE.L  GRAFGLOBALS(A5),A1              ;A68: THE GLOBALS
 |        MOVE.L  THEPORT(A1),A1                  ;A68: AND THEPORT
@@ -137,7 +137,9 @@ after 34 1 b51520333ee9b8e7
 |        MOVE.W  #$0103,D1                       ;A68: BEGUN
 |        .WORD   $71A6                           ;A68: THE CALL
 |        TST.W   D0                              ;A68: IS THE END WANTED?
-|        BEQ.S   @9                              ;A68: NO
+|        BEQ     @9                              ;A68: NO
+|        CMP.W   #2,D0                           ;A68: AND THE SHAPE DRAWN TWICE?
+|        BEQ     @5                              ;A68: YES (17 DECEMBER 2026, SECTION 89)
 |        MOVEM.L (SP)+,D0-D1/A0-A1               ;A68: THE REGISTERS AS THEY CAME
 |        MOVE.L  D0,-(SP)                        ;A68: D0 KEPT FOR THE COPY
 |        LEA     28(SP),A0                       ;A68: PAST THE PARAMETERS
@@ -145,7 +147,7 @@ after 34 1 b51520333ee9b8e7
 |@1      MOVE.W  -(A0),-(SP)                     ;A68: PUSHED AGAIN
 |        DBRA    D0,@1                           ;A68: FOR EACH
 |        MOVE.L  20(SP),D0                       ;A68: D0 AS IT CAME
-|        JSR     A68BODY                         ;A68: THE ROUTINE, WHICH POPS THE COPY
+|@4      JSR     A68BODY                         ;A68: THE ROUTINE, WHICH POPS THE COPY
 |        MOVEM.L D0-D1/A1,-(SP)                  ;A68: KEEP WHAT IT LEFT
 |        LEA     20(SP),A0                       ;A68: THE PARAMETERS AGAIN
 |        MOVE.L  GRAFGLOBALS(A5),A1              ;A68: THE GLOBALS
@@ -158,6 +160,34 @@ after 34 1 b51520333ee9b8e7
 |        MOVE.L  (SP)+,A0                        ;A68: THE RETURN ADDRESS
 |        LEA     20(SP),SP                       ;A68: THE PARAMETERS POPPED
 |        JMP     (A0)                            ;A68: BACK
+|;
+|; Aurora68, 17 December 2026: in a pattern copy mode the plane gives the pair only to the pixels the shape
+|; changes; where colour matters the board asks for the shape twice, first with the pattern turned over (the
+|; mode's bit 2), so that the second time every pixel of it changes (docs/28-lisa.md section 89)
+|;
+|@5      MOVEM.L (SP)+,D0-D1/A0-A1               ;A68: THE REGISTERS AS THEY CAME
+|        MOVE.L  D0,-(SP)                        ;A68: D0 KEPT FOR THE COPIES
+|        LEA     28(SP),A0                       ;A68: PAST THE PARAMETERS
+|        MOVEQ   #9,D0                           ;A68: THEIR WORDS LESS ONE
+|@6      MOVE.W  -(A0),-(SP)                     ;A68: PUSHED AGAIN
+|        DBRA    D0,@6                           ;A68: FOR EACH
+|        EOR.W   #4,8(SP)                        ;A68: THE COPY'S PATTERN TURNED OVER
+|        MOVE.L  20(SP),D0                       ;A68: D0 AS IT CAME
+|        JSR     A68BODY                         ;A68: THE SHAPE, ITS PATTERN TURNED OVER
+|        MOVEM.L D0-D1/A1,-(SP)                  ;A68: KEEP WHAT IT LEFT
+|        LEA     20(SP),A0                       ;A68: THE PARAMETERS AGAIN
+|        MOVE.L  GRAFGLOBALS(A5),A1              ;A68: THE GLOBALS
+|        MOVE.L  THEPORT(A1),A1                  ;A68: AND THEPORT
+|        MOVE.W  #$801E,D0                       ;A68: REGISTER 30 WRITTEN
+|        MOVE.W  #$0303,D1                       ;A68: AGAIN, FROM WHAT IS THERE NOW
+|        .WORD   $71A6                           ;A68: THE CALL
+|        MOVEM.L (SP)+,D0-D1/A1                  ;A68: AS THE ROUTINE LEFT THEM
+|        LEA     28(SP),A0                       ;A68: PAST THE PARAMETERS
+|        MOVEQ   #9,D0                           ;A68: THEIR WORDS LESS ONE
+|@7      MOVE.W  -(A0),-(SP)                     ;A68: PUSHED ONCE MORE
+|        DBRA    D0,@7                           ;A68: FOR EACH
+|        MOVE.L  20(SP),D0                       ;A68: D0 AS IT CAME
+|        BRA     @4                              ;A68: THE SHAPE AS ASKED, THEN THE END
 |@9      MOVEM.L (SP)+,D0-D1/A0-A1               ;A68: AS THEY CAME
 |A68BODY NOP                                     ;A68: APPLE'S ROUTINE FROM HERE
 
@@ -204,6 +234,58 @@ after 14 1 bcad1694cc13a7bd
 |        JMP     (A0)                            ;A68: BACK
 |@9      MOVEM.L (SP)+,D0-D1/A0-A1               ;A68: AS THEY CAME
 |A68BODY NOP                                     ;A68: APPLE'S ROUTINE FROM HERE
+
+file LIBQD/PICTURES.TEXT
+
+# StdComment: a picture played back on the screen takes the colours LisaDraw puts in it for the printer
+# (17 December 2026, docs/28-lisa.md section 89); the lines go in before the routine's test of PICSAVE
+before 35 1 e3c2c9542547ec46
+|;
+|; Aurora68, 17 December 2026: comments 108 and 109 hold a colour for the ink and the paper; LisaDraw puts them
+|; in the Clipboard's picture and LisaWrite sets them when it prints. Played back on the screen with the colour
+|; plane offered and on, they are set in thePort (docs/28-lisa.md section 89, colour-lib.edits). DrawPicture puts
+|; thePort back as it was when the picture ends
+|;
+|        TST.L   PICSAVE(A0)                     ;A68: RECORDING A PICTURE?
+|        BNE     @9                              ;A68: YES, AS APPLE MADE IT
+|        MOVE    KIND(A6),D6                     ;A68: THE KIND
+|        SUB     #108,D6                         ;A68: 0 THE INK, 1 THE PAPER
+|        CMP     #1,D6                           ;A68: ANOTHER KIND?
+|        BHI     @9                              ;A68: YES, AS APPLE MADE IT
+|        MOVE    DATASIZE(A6),D0                 ;A68: A COLOUR IS A LONG
+|        CMP     #4,D0                           ;A68: IS IT?
+|        BNE     @9                              ;A68: NO
+|        TST.L   DATAHANDLE(A6)                  ;A68: AND HAS A HANDLE
+|        BEQ     @9                              ;A68: NONE
+|        MOVE.L  GRAFGLOBALS(A5),A1              ;A68: THE GLOBALS
+|        MOVE.L  SCREENBITS+BASEADDR(A1),D7      ;A68: THE SCREEN'S BITS
+|        CMP.L   PORTBITS+BASEADDR(A0),D7        ;A68: DRAWN ON THE SCREEN?
+|        BNE     @9                              ;A68: NO
+|        MOVE.L  #$4136383F,D0                   ;A68: 'A68?'
+|        .WORD   $C140                           ;A68: EXG D0,D0, THE PROBE
+|        CMP.L   #$41363821,D0                   ;A68: 'A68!' ON AURORA68 ONLY
+|        BNE     @9                              ;A68: NOT THERE, AS APPLE MADE IT
+|        MOVEQ   #26,D0                          ;A68: REGISTER 26 READ
+|        MOVEQ   #0,D1                           ;A68: NOTHING WRITTEN
+|        .WORD   $71A6                           ;A68: THE CALL
+|        CMP.W   #256,D0                         ;A68: THE COLOUR PLANE OFFERED?
+|        BNE     @9                              ;A68: NO
+|        MOVEQ   #30,D0                          ;A68: REGISTER 30 READ
+|        MOVEQ   #0,D1                           ;A68: NOTHING WRITTEN
+|        .WORD   $71A6                           ;A68: THE CALL
+|        CMP.W   #1,D0                           ;A68: COLOUR ON?
+|        BNE     @9                              ;A68: NO
+|        MOVE.L  GRAFGLOBALS(A5),A0              ;A68: THE GLOBALS AGAIN
+|        MOVE.L  THEPORT(A0),A0                  ;A68: THEPORT
+|        MOVE.L  DATAHANDLE(A6),A1               ;A68: THE COLOUR'S HANDLE
+|        MOVE.L  (A1),A1                         ;A68: THE COLOUR
+|        LEA     FGCOLOR(A0),A0                  ;A68: THE INK
+|        TST     D6                              ;A68: OR THE PAPER?
+|        BEQ.S   @8                              ;A68: THE INK
+|        ADDQ    #4,A0                           ;A68: THE PAPER, NEXT TO IT
+|@8      MOVE.L  (A1),(A0)                       ;A68: SET
+|@9      MOVE.L  GRAFGLOBALS(A5),A0              ;A68: THE GLOBALS, AS APPLE HAD THEM
+|        MOVE.L  THEPORT(A0),A0                  ;A68: AND THEPORT
 
 file LIBQD/UTIL.TEXT
 
