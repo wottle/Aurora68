@@ -9135,7 +9135,68 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
    - *Taller pixels at 1024x768* (`lisa.screen=1024x512,tall`): the stretch repeated every second Lisa row, so a stroke of text was one or two
      rows tall by turns. `lisa.vfilter` (on by default where the pixels are tall; `lisa.vfilter=off` for the old rows) shows each pair of Lisa rows as three:
      the first, the average, the second. The owner's report: "it looks really good".
-   - *`lisa.off=restart` and the Pi 4:* the owner turned the Lisa off and the Pi did not return to Linux. Its cmdline.txt, made by hand, had
-     no `lisa.off=restart`; it has not been run with it yet.
-   - *Not done:* Bluetooth, WiFi, sound, the Lisa's network card, USB sticks, the Pi 400 and the CM4; the Lisa Mini Pi launcher's card and
-     its installer still refuse a Pi 4.
+   - *`lisa.off=restart` and the Pi 4:* the first time the owner turned the Lisa off the Pi did not return to Linux: its cmdline.txt, made by
+     hand, had no `lisa.off=restart`. With the word added, the owner reports (18 December 2026) that the Pi returned to Linux after a shutdown, and
+     (items 198 and 199) the Lisa Mini Pi's picker now starts this kernel and the front-panel button shuts the Lisa down the same way.
+   - *Not done:* Bluetooth, sound, USB sticks, the Pi 400 and the CM4. (WiFi and the picker's card were not done when this item was written; items
+     198 and 199 and the Lisa Mini Pi's docs have them.)
+
+198. **A front-panel power button and its LED, `lisa.button=` (18 December 2026, branch `lisa-button`).** The Lisa Mini Pi has a lit keyboard-switch
+   button (its docs/software-setup.md section 2: the switch from 3.3 V through a resistor to GPIO17 with the pull-down on, so a press reads high; an
+   LED from GPIO18 through a resistor, high = lit). In Linux its launcher lights the LED while an emulator runs and treats a press as that emulator's
+   quit key; Aurora68 had nothing for it. `lisa.button=BUTTON[,LED]` (`psmac_button.c`, `psmac_button_core.c`): a press does what F10 does (it sets
+   the same `power_pressed` flag: Lisa OS puts everything away and turns itself off; pressed while the Lisa is off, the Lisa starts), and the LED is
+   lit while the Lisa's power is on, dark when it has turned itself off. `lisa.button=17,18` is that wiring; `27l,22l` a button to ground and an LED
+   to 3.3 V (an `l` after a pin: low-active); `17` a button alone, `,18` an LED alone; pins 2 to 27 except 14 and 15 (the serial log). The pins are
+   set up and polled from core 3 (the input's pull the BCM2835 way on a Pi 3, GPPUD and GPPUDCLK, and the BCM2711's pull registers on a Pi 4; the
+   function select under `psmac_gpfsel_lock`); a press counts when it has stayed the same for 30 ms, once, and a button held when the kernel starts is
+   not a press. Not set unless the option is given, so a card without the wiring changes nothing.
+   - *Tested:* the option's words and the debounce on the host (`tools/button_test.sh`, 37 checks: bounce, a spike, held at the start, the
+     low-active form, the refused pins); the Pi 3 kernel boots in QEMU with a valid, a refused and no option. *On a Pi 4B, by the owner's report
+     (18 December 2026): the button is lit while the Lisa runs and pressing it shuts the Lisa down.* Not tried: on a Pi 3, the low-active form, a
+     press while the Lisa is off (the start), the LED's behaviour across the restart to Linux.
+
+199. **WiFi and the FujiNet on the Pi 4B, what was found, and Lisa Store's 20 seconds (18 December 2026, branches `pi4-fujinet`, `lisa-button`).** The
+   Pi 4B's WiFi chip (a BCM43455) starts under this kernel, loads its firmware and scans; the FujiNet on Serial B (the owner's `lisa-serialb-fast`
+   work, section 91 of docs/28, merged into `pi4-fujinet`: three conflicts, and the section went from 61 to 85 and then to 91 when upstream took 85 to 90) runs on top of it. Found:
+   - *The wrong firmware joins nothing.* The Lisa Mini Pi's installer first copied the chip's firmware from Raspberry Pi OS trixie's `/lib/firmware`,
+     Cypress 7.45.265. With it the log said `[WIFI] this firmware has no WPA supplicant: use 7.45.241`: the chip scanned, chose the owner's access
+     point and retried for ever (`status: retrying`), so the FujiNet's DHCP and DNS never got an address (Lisa Fuji's test: Address 127.0.0.1, network
+     clock 2226-01-01, the year the Lisa maps an unset clock to). Aurora68 joins WPA2 with the firmware's own WPA handler, which 7.45.241 has;
+     `tools/get-firmware.sh` pins that version by SHA-256 (bullseye branch of RPi-Distro/firmware-nonfree). The files from the owner's Pi 3 card
+     (all six, 43430 and 43455, match the pinned checksums) were put in `wifi-firmware/` on the Pi 4's boot partition, and the owner reports that
+     the WiFi works. The installer now copies a WiFi file only if its SHA-256 matches.
+   - *The network, from Linux to Aurora68.* Linux cannot lend its connection while Aurora68 runs, so the Lisa Mini Pi's picker hands Aurora68 the Pi's
+     network at every launch: `wifi.ssid="NAME" wifi.psk="..." wifi.country=XX` in Aurora68's own cmdline.txt (its docs/software-setup.md section
+     11). Raspberry Pi Imager saved this Pi's password as the 64-hex-digit key; `fmac.c` (`fm_pmk`) takes that form as the key itself.
+   - *Lisa Store took about 20 seconds a fetch.* With `lisa.logtime=on` (new: the time since power-on in front of every line a native program, the FujiNet's card,
+     logs; `psmac_native.c`) the owner's session reads, OPEN to HTTP done: 24.7 s (the catalog), 20.2, 20.2 and 20.3 s, each a few hundred bytes to
+     1.5 KB, with the Pi 13 to 64 % busy, the Lisa at real time and NTP answering in 7 ms: the time was spent waiting. The cause, measured on the
+     Pi from Linux, was not Aurora68's: the first DNS server DHCP gives **answers from another address than the one it was asked on** (a host with two addresses), so a
+     resolver whose UDP socket is connected (glibc's, and Riptide's) drops the reply and waits out its timeout. Linux on the same Pi took a flat 5.0 s
+     for every lookup (even example.org) and then used the second server, 8.8.8.8; Riptide's lookup, which asks for IPv4 and IPv6, takes about four
+     times that. With a different server first, a lookup took 3 to 38 ms. *After the owner put the DNS right* (the server now answers from the address it
+     was asked on), a fetch took 0.25 s (`fujinet.online`, OPEN to HTTP done: the Lisa Fuji app's news came back), where it had taken 20 s.
+   - *And then the catalog could not be fetched.* The owner's DNS server also holds a local record that answers the catalog's host name with its own
+     private LAN address. The card's HTTP client drops every address that is local or private (`local_refused()` in Riptide's `fuji_http.c`, on purpose:
+     the production card never reaches a private address, so that a URL the Lisa names cannot be used to reach the LAN), so nothing was left to
+     connect to: `fuji_http: failed: no address for the name`, in 20 to 400 ms, and Lisa Store's "The catalog could not be fetched". Before the DNS
+     was put right the broken first server was skipped and the second, a public one, gave the public address, which is why it had worked, slowly.
+     The way out is on the network (the local record answers a name that is also public, so let it resolve publicly on this Pi's network); a card
+     built with `FUJI_ALLOW_LOCAL` would fetch from the LAN but is the test build, which is not what the Pi runs.
+   - *`lisa.serialb=fast` is in force* (`Serial B: FujiNet (lisa-net.a68), fast`) and was not the limit: the whole session moved about 6 KB to the Lisa
+     and 1 KB from it in a minute.
+   - *Not done:* WiFi on a Pi 3 with this firmware path (the Pi 3B and 3B+ were not run with WiFi on in these sessions), Bluetooth, the FujiNet's `M:`
+     diskettes on a Pi 4, and a measurement after the DNS fix.
+
+200. **Stalls on the Pi 4B, and what now reports them (18 December 2026, branches `pi4`, `pi4-fujinet`, `lisa-button`).** The owner saw the Lisa stop
+   several times on 18 December. Two kinds were told apart. (1) Cores 1 and 3 stopped with core 0 running (an LED report of 7): core 1's USB loop was
+   calling `alice_net_poll()` as core 3 does; fixed (item 197). (2) The Lisa's own clock stops (`+0 ms a second`, the 68000's PC fixed) while the
+   picture, the input counter's frames and the log go on, seen twice, at 238 s and 237 s of Lisa time, the processor at 203/16 and 245/16 (the adaptive
+   `max`, which changes the speed about every second); the second time the heartbeat's loop state said `sleeping until real time`, which is the wait that
+   paces the 68000 to real time, or the top of the next turn before the state is reset. *The cause is not known.* Reading the code found nothing that
+   hangs. The heartbeat now also says how far ahead of real time machine time was when core 0 last went to sleep and how many times that sleep has woken
+   (`pace: ahead N ms at the last sleep, M wakes`): a huge `ahead` is a jump in machine time that put the schedule far in the future; a `wakes` that stops
+   rising is a sleep nothing wakes. In the owner's two later sessions (about ten minutes each, the speed at 8x) there was no stall and `ahead 0 ms` with the
+   wake count rising throughout. `-DPSMAC_PI4_LED=ON` (a debugging build, not for a Pi 3) makes core 2 pulse the green ACT LED, once a second, with which
+   cores are standing still: 1 all moving, +1 the Lisa's clock, +2 core 1 (USB), +4 core 3.

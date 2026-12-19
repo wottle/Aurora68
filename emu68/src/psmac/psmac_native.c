@@ -657,6 +657,21 @@ static void native_log(const uint64_t *ctx)
         if (la.bad) { kprintf("[NATIVE] env->log: an argument on the image's stack is not readable\n"); return; }
     }
     buf[o] = 0;
+    {   /* lisa.logtime=on (18 December 2026): the time since power-on in front of every line a native program logs, so that
+           how long a FujiNet fetch took reads off the log (Lisa Store's slowness on the Pi 4, docs/08 item 199) */
+        static int logtime = -1;
+        extern const char *psmac_option(const char *key);
+        extern uint64_t psmac_boot_now_us(void);
+
+        if (logtime < 0) {
+            const char *v = psmac_option("lisa.logtime");
+            logtime = v != 0 && v[0] == 'o' && v[1] == 'n';
+        }
+        if (logtime) {
+            uint64_t us = psmac_boot_now_us();
+            kprintf("[t=%u.%03u] ", (uint32_t)(us / 1000000u), (uint32_t)(us / 1000u % 1000u));
+        }
+    }
     kprintf("%s", buf);
 }
 

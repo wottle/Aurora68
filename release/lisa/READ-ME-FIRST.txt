@@ -25,7 +25,7 @@ kernel built from that day's source: the desktop at 1440x720,tall from a ProFile
 the one command had made again after the four tools changed; and the same with 128 MB of memory
 (--ram 128, lisa.ram=128). QEMU's card reader is slow: there the kernel reads a 100 MB ProFile
 for some twelve minutes before the Lisa starts. Not yet tried: a real Raspberry Pi, Bluetooth (it
-is off in cmdline.txt), the Pi 4 (whose card reader the kernel does not drive yet).
+is off in cmdline.txt), the Pi 4B has since started the Lisa with its card, USB and WiFi (docs/08 items 196 to 200, the owner's reports; not in this release).
 
 Setting up the SD card
 ----------------------
@@ -368,6 +368,13 @@ Options (cmdline.txt, one line, words separated by spaces)
                             ten seconds) and restart the Pi. For a Pi that starts this kernel from
                             Raspberry Pi OS for one boot and should come back to Linux; leave it
                             off on a card of its own (there the Lisa waits for F10, as before)
+  lisa.vfilter=off          turn off the averaged extra row where the Lisa's pixels are shown taller
+                            than wide (three rows for two); on by default there
+  lisa.button=17,18         a power button on GPIO17 and its LED on GPIO18 (the Lisa Mini Pi's wiring):
+                            a press is F10, the LED is lit while the Lisa is on. 27l,22l is a button to
+                            ground and an LED to 3.3 V ("l": low-active); a pin alone is allowed; not
+                            pins 14 and 15 (the serial log)
+  lisa.logtime=on           the time since power-on in front of each line the FujiNet's card logs
   lisa.screen=1024x768      a larger screen, for a Lisa OS built from its source with --desktop
                             (see "A larger screen"); add ,tall for pixels of the Lisa's shape:
                             lisa.screen=1024x512,tall. Apple's own Lisa OS does not ask and

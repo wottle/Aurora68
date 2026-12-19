@@ -126,6 +126,8 @@ void psmac_usb_core1(void) __attribute__((noreturn));
 void psmac_usb_poll(void);
 void psmac_usb_report(void);
 void psmac_card_poll(void);
+void psmac_button_init(void);
+void psmac_button_poll(int lisa_on);
 void bt_pi_poll(void);
 void bt_pi_uart_pump(void);
 void bt_pi_report(void);
@@ -159,6 +161,7 @@ static volatile uint32_t speed_wanted = 16;
 static volatile uint32_t speed_running = 16;
 static volatile uint32_t panel_open;
 static volatile int power_pressed;          /* F10, the Lisa's soft power switch: core 0 acts on it */
+void psmac_lisa_power_switch(void) { power_pressed = 1; }   /* the same switch, from the front panel's button (psmac_button.c) */
 static volatile uint32_t panel_sequence;    /* changes whenever the panel's look changes */
 static volatile uint32_t busy_percent;      /* the share of real time core 0 spends running the Lisa */
 static volatile uint64_t lost_ms;
@@ -195,6 +198,8 @@ static uint32_t view_bytes = ROW_BYTES;     /* a line of it */
  * and nothing to say whether the Lisa had turned itself off or the loop slept for good): 1 running the 68000, 2 sleeping until
  * real time catches up, 3 the Lisa is off (the power switch), 0 not yet */
 static volatile uint32_t loop_state;
+static volatile uint64_t pace_ahead_us;     /* how far ahead of real time machine time was when core 0 last went to sleep for it */
+static volatile uint32_t pace_wakes;        /* and how many times that sleep has woken up (a count that stops: no wake-up events) */
 static int view_filter;                     /* lisa.vfilter (default on): the stretched rows are averages (below, renderRow) */
 static int view_tall = 1;                   /* the Lisa's own tall pixels: three rows for two */
 static uint8_t shown[VIEW_BYTES_MAX];
@@ -2539,8 +2544,10 @@ static void run(void)
         if (now < target) {
             uint64_t before = now;
             loop_state = 2;
+            pace_ahead_us = (target - now) * 1000000 / frequency;
             while (now < target && now >= before) {
                 __asm__ volatile("wfe");
+                pace_wakes++;
                 now = psmac_counter();
             }
             idle_ticks += now - before;
@@ -3773,10 +3780,11 @@ void psmac_lisa_core2(void)
     }
     uint64_t cycles = machine->cycles;
     kprintf("[LISA] heartbeat: %u s of Lisa time (+%u ms a second), PC %06x, the processor at %u/16, busy %u %%, "
-            "%u ms lost | %u keys, %u mouse moves, %u dropped | %u frames | loop %s\n",
+            "%u ms lost | %u keys, %u mouse moves, %u dropped | %u frames | loop %s | pace: ahead %u ms at the last sleep, %u wakes\n",
             (uint32_t)(cycles / LISA_CPU_HZ), (uint32_t)((cycles - last_cycles) * 1000 / LISA_CPU_HZ / HEARTBEAT_SECONDS),
             lisaCpuPc(), speed_running, busy_percent, (uint32_t)lost_ms, keys_given, mouse_given, dropped, frames,
-            loop_state == 1 ? "running" : loop_state == 2 ? "sleeping until real time" : loop_state == 3 ? "OFF (the Lisa's power is off)" : "not started");
+            loop_state == 1 ? "running" : loop_state == 2 ? "sleeping until real time" : loop_state == 3 ? "OFF (the Lisa's power is off)" : "not started",
+            (uint32_t)(pace_ahead_us / 1000), pace_wakes);
     if (profile_handle >= 0 || floppy_count != 0) {
         int32_t in = floppy_in;
         kprintf("[LISA] disks: %s in the drive | ProFile %u blocks read, %u written, %u sectors to the card%s | "
@@ -3823,7 +3831,9 @@ void psmac_lisa_core3(void)
         psmac_remote_init(card_window);     /* Aurora68's: it stays off without remote=on and a token */
     }
     ntpSetup();
+    psmac_button_init();                         /* lisa.button=BUTTON[,LED]: the front panel's power button and its LED */
     for (;;) {
+        psmac_button_poll(machine->cops.power);
         psmac_card_poll();
         if (card_file_count != 0) {
             cardService();
