@@ -11,8 +11,8 @@
  * What is checked: the register and the level; a pattern copy giving the program's pair; thePort's colours; a
  * window moved over itself taking its pairs along; a copy clipped to a region that is not a rectangle; a menu's
  * saved bits keeping the colours under the menu and giving them back; saved bits changed behind LisaGraf's back
- * giving none; OR, BIC and XOR; a line; StretchBits's own RgnBlt not followed twice; no scans while exact; the
- * switch; a reset.
+ * giving none; OR, BIC and XOR; an oval drawn twice where colour matters (17 December 2026); a line; StretchBits's
+ * own RgnBlt not followed twice; no scans while exact; the switch; a reset.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -208,6 +208,39 @@ static long notPair(struct LisaMachine *m, int top, int left, int bottom, int ri
         }
     }
     return wrong;
+}
+
+/* DrawArc's: dstRect, hollow, ovalWidth, ovalHeight, mode, pat, startAngle, arcAngle */
+static void arc(int mode)
+{
+    wrLong(PARAMS + 16, DSTRECT);
+    wrWord(PARAMS + 14, 0);
+    wrWord(PARAMS + 12, 60);
+    wrWord(PARAMS + 10, 30);
+    wrWord(PARAMS + 8, (uint32_t)mode);
+    wrLong(PARAMS + 4, 0);
+    wrWord(PARAMS + 2, 0);
+    wrWord(PARAMS, 360);
+}
+
+/* the "oval" of the arc test: a diamond in 300..330 x 100..160 */
+static int inDiamond(int x, int y)
+{
+    int dx = x - 130 < 0 ? 130 - x : x - 130;
+    int dy = y - 315 < 0 ? 315 - y : y - 315;
+
+    return dx + 2 * dy < 30;
+}
+
+static void diamond(struct LisaMachine *m, int v)
+{
+    for (int y = 300; y < 330; y++) {
+        for (int x = 100; x < 160; x++) {
+            if (inDiamond(x, y)) {
+                setBit(screen(m), LINE, x, y, v);
+            }
+        }
+    }
 }
 
 #define RED_ON_WHITE LISA_COLOUR_WIDE(LISA_COLOUR_RED, LISA_COLOUR_WHITE)
@@ -407,6 +440,47 @@ int main(void)
     drawCall(m, LISA_DRAW_STRETCH, 2);
     check("not quite the ink's code: black", pairAt(m, 410, 205) & 0xff, LISA_COLOUR_BLACK);
     port(33, 30, 0, 0);
+
+    /* 17 December 2026: an oval filled in a pattern copy mode changes only the pixels whose bits differ, so where
+     * colour matters the board asks for it twice, first with the pattern turned over (docs/28 section 89). The
+     * oval here is a diamond in the box 300..330 x 100..160; its pattern white, its paper yellow */
+    {
+        int shape = 0;
+        long outside = 0;
+
+        port(33, 30, 0, 0);
+        rect(DSTRECT, 300, 100, 330, 160);
+        arc(8);
+        check("black on white over black on white: once", drawCall(m, LISA_DRAW_ARC, 1), 1);
+        drawCall(m, LISA_DRAW_ARC, 2);
+        port(33, 69, 0, 0);
+        check("paper in colour: twice", drawCall(m, LISA_DRAW_ARC, 1), 2);
+        diamond(m, 1);                      /* the pattern turned over: all set */
+        check("again", drawCall(m, LISA_DRAW_ARC, 3), 1);
+        diamond(m, 0);                      /* the white pattern */
+        check("the oval ended", drawCall(m, LISA_DRAW_ARC, 2), 1);
+        for (int y = 300; y < 330; y++) {
+            for (int x = 100; x < 160; x++) {
+                if (inDiamond(x, y)) {
+                    shape += pairAt(m, x, y) != LISA_COLOUR_WIDE(LISA_COLOUR_BLACK, LISA_COLOUR_YELLOW);
+                } else {
+                    outside += pairAt(m, x, y) != LISA_COLOUR_PLAIN;
+                }
+            }
+        }
+        check("all the oval black on yellow", shape, 0);
+        check("its box around it plain", outside, 0);
+        check("again with nothing begun: no", drawCall(m, LISA_DRAW_LINE, 3), 0);
+        port(33, 30, 0, 0);
+        rect(DSTRECT, 30, 50, 40, 60);      /* the window's left, still red (below); nothing drawn */
+        arc(8);
+        check("black on white over the red window: twice", drawCall(m, LISA_DRAW_ARC, 1), 2);
+        drawCall(m, LISA_DRAW_ARC, 3);
+        drawCall(m, LISA_DRAW_ARC, 2);
+        arc(10);
+        check("XOR: once", drawCall(m, LISA_DRAW_ARC, 1), 1);
+        drawCall(m, LISA_DRAW_ARC, 2);
+    }
 
     /* a line in thePort, clipped to its visRgn: what it changed takes the ink */
     {

@@ -1,0 +1,33 @@
+; SPDX-License-Identifier: MPL-2.0
+;
+; a68te.text - the two calls the table editor's colour rules use (tools/lisa/edits/colour-calc.edits), assembled
+; and linked into SYS2LIB's segment TEwork1 by tools/lisa/lisa-sys2lib.sh (docs/28-lisa.md, section 88).
+;
+; Backstory (17 December 2026). The same instructions as tools/lisa/lisadraw/a68ld.text: the probe, and the
+; information call of tools/lisa/a68info/a68call.asm. SYS2LIB is an intrinsic library: programs reach its
+; routines through a jump vector at the start of each segment, one entry for each routine, in the order of the
+; routines' names. The names here begin with Z so that they sort after every name TEwork1 already has
+; (the last is VISRGOFV): their entries come at the end of the vector and every entry LisaCalc, LisaGraph and
+; LisaList were linked against keeps its place.
+;
+;       FUNCTION ZA68TeTh: INTEGER; EXTERNAL;   1 on Aurora68, 0 on any other machine
+;       FUNCTION ZA68TeCa(reg, value: INTEGER): INTEGER; EXTERNAL;
+;
+     .FUNC ZA68TeTh,0
+     MOVE.L    #$4136383F,D0  ; 'A68?'
+     .WORD     $C140          ; EXG D0,D0: Aurora68 leaves 'A68!'
+     SUB.L     #$41363821,D0
+     SEQ       D0
+     AND.W     #1,D0
+     MOVE.W    D0,4(SP)
+     RTS
+
+     .FUNC ZA68TeCa,2
+     MOVE.L    (SP)+,A0       ; where to return to
+     MOVE.W    (SP)+,D1       ; value
+     MOVE.W    (SP)+,D0       ; reg
+     .WORD     $71A6          ; the information call
+     MOVE.W    D0,(SP)        ; the function's result
+     JMP       (A0)
+
+     .END

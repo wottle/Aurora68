@@ -436,7 +436,7 @@ struct LisaMachine {
  * the screen: "Copies are still messed up. I think you need to go deep into the display manager and implement
  * colour fully". Every change LisaGraf makes to a bitmap is made by one of four routines (RgnBlt, StretchBits,
  * DrawArc, DrawLine); tools/lisa/edits/colour-lib.edits has each call LISA_CALL_COLOUR_DRAW before and after
- * it runs. Written with D1.W = kind (LISA_DRAW_*) | phase << 8 (1 begun, 2 ended), A0 the routine's own
+ * it runs. Written with D1.W = kind (LISA_DRAW_*) | phase << 8 (1 begun, 2 ended, 3 again), A0 the routine's own
  * parameters on the stack and A1 thePort: begun, D0 comes back 1 when the board wants the end call, 0 when not
  * (no plane, switched off, nothing in colour to follow, or a call inside one already followed). From the first
  * such call the plane is exact: copies move their source's pairs (the screen's, or a bitmap's off the screen kept
@@ -444,7 +444,11 @@ struct LisaMachine {
  * LISA_CALL_COLOUR, or else thePort's fgColor and bkColor), OR gives a pixel it sets the foreground, BIC one it
  * clears the background, XOR keeps them unless a pair is set; the screen is not scanned any more. Read, the
  * register is 1 when the plane is offered and not switched off: LisaGraf's ColorMap then leaves the mode as it
- * is, so that a coloured ink is drawn as black and the plane shows it. */
+ * is, so that a coloured ink is drawn as black and the plane shows it. 17 December 2026: DrawArc in a pattern copy
+ * mode, where a pair is set or under it, comes back 2: the library draws the shape once with the pattern turned
+ * over (the mode's bit 2), writes phase 3 (the bits now are what the call starts from), and draws it again, so
+ * that every pixel of the shape changes and takes the pair (docs/28 section 89). A library that knows only 1 draws
+ * it once. */
 #define LISA_DRAW_RGNBLT 1
 #define LISA_DRAW_STRETCH 2
 #define LISA_DRAW_ARC 3

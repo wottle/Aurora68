@@ -1,0 +1,46 @@
+6515a
+  A68AddOff;                                 { Aurora68: Shut down Lisa in Housekeeping }
+.
+6429a
+{ Aurora68, 16 December 2026: Shut down Lisa in the Housekeeping menu, docs/28-lisa.md section 85.
+ Appends a line and the item to the end of the menu's data, then measures the menu again. }
+PROCEDURE A68AddOff;
+VAR p: ^Str255;
+   len: INTEGER;                             { an item's length }
+   item: Str255;
+   tail: ARRAY [1..2] OF INTEGER;            { after each item: no Apple-key letter, no mark, plain }
+
+  PROCEDURE A68Put;                          { the range checks are left as the file has them }
+  VAR q: ^Str255;
+  BEGIN
+  len := LENGTH(item);
+  MoveLeft(item, p^, len+1);                 { the item's text }
+  q := POINTER(ORD(p) + len + 1);
+  MoveLeft(tail, q^, 3);                     { and its three bytes }
+  p := POINTER(ORD(q) + 3);
+  END;
+
+BEGIN
+tail[1] := 8192;                                     { $20 $00: a space, no mark }
+tail[2] := 8192;                                     { $20: plain }
+SetSize(flrMenus[housekeepingMenu].menuData, 800);    { room, as the menus allow }
+p := POINTER(ORD(flrMenus[housekeepingMenu].menuData^));
+p := POINTER(ORD(p) + LENGTH(p^) + 1);                { past the title }
+WHILE LENGTH(p^) <> 0 DO p := POINTER(ORD(p) + LENGTH(p^) + 4);   { to the empty item at the end }
+item := '-';
+A68Put;
+item := 'Shut down Lisa';
+A68Put;
+item := '';                                          { the end again }
+A68Put;
+SetSize(flrMenus[housekeepingMenu].menuData, ORD(p) - ORD(flrMenus[housekeepingMenu].menuData^));
+DisableItem(flrMenus[housekeepingMenu], mA68Line);
+CalcMenuSize(flrMenus[housekeepingMenu]);
+END;
+
+
+.
+148a
+       mA68Line      = 12;    { Aurora68: a line and Shut down Lisa, added by A68AddOff }
+       mA68Off       = 13;
+.
