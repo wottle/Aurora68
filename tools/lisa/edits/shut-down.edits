@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# shut-down.edits - Shut down Lisa in the Office System's Housekeeping menu: the Lisa puts everything away and turns
+# itself off, as when its power switch is pressed (docs/28-lisa.md, section 85). Rules for tools/lisa/lisaedit.py,
+# taken by tools/lisa/lisa-filer.sh with every build of the Desktop Manager (APPS/APDM) but the plain one that is
+# compared with the release. The lines the rules are placed by are known only by their line numbers and hashes; the
+# new lines are ours.
+#
+# Backstory (16 December 2026). The owner: "create a patch for the operating system to allow the user to shutdown
+# the system from a menu (like the special menu on a mac) there is no power switch on this Raspberry PI so can't
+# trigger the soft shutdown. Perhaps in the "Housekeeping" menu?" A Lisa is turned off with the soft switch on its
+# front; the COPS tells Lisa OS, and the Desktop Manager answers the event with its own routine ShutDown, which says
+# it is putting things away, has every document put away, takes the disks off line, says the Lisa is turning off and
+# turns it off. On the Pi the switch is F10 on a USB keyboard (section 17.1), which is easily missed and which a
+# keyboard without function keys does not have.
+#
+# The menus come from the Desktop Manager's phrase file, which is Apple's and is not built here, and the Window
+# Manager's menus have no call that adds an item. So at start-up, once the menus are read, A68AddOff appends two
+# items to the end of the Housekeeping menu's data, a line and Shut down Lisa, in the form the menus keep (each
+# item's text, then its Apple-key letter, its mark and its style), as the Desktop Manager itself rebuilds its
+# File/Print menu each time it is pulled down; the line is disabled as a line read from the file is. The items
+# Apple's code changes later (Repair, Erase, Empty) are replaced in place by SetItem, which keeps what follows them.
+# Choosing Shut down Lisa calls ShutDown as the power switch does, with the Apple key taken as not held (so it turns
+# off rather than going back to the Environments window). Nothing here asks anything of the machine: it is the same
+# on a real Lisa.
+
+file APDM/DESK.TEXT
+
+# the item numbers, after Empty (11)
+after 148 1 589c0075c1d077c4
+|        mA68Line      = 12;    { Aurora68: a line and Shut down Lisa, added by A68AddOff }
+|        mA68Off       = 13;
+
+# the routine, above Initialize
+before 6430 1 2113608309fdcec0
+|{ Aurora68, 16 December 2026: Shut down Lisa in the Housekeeping menu, docs/28-lisa.md section 85.
+|  Appends a line and the item to the end of the menu's data, then measures the menu again. }
+|PROCEDURE A68AddOff;
+|VAR p: ^Str255;
+|    len: INTEGER;                             { an item's length }
+|    item: Str255;
+|    tail: ARRAY [1..2] OF INTEGER;            { after each item: no Apple-key letter, no mark, plain }
+|
+|   PROCEDURE A68Put;                          { the range checks are left as the file has them }
+|   VAR q: ^Str255;
+|   BEGIN
+|   len := LENGTH(item);
+|   MoveLeft(item, p^, len+1);                 { the item's text }
+|   q := POINTER(ORD(p) + len + 1);
+|   MoveLeft(tail, q^, 3);                     { and its three bytes }
+|   p := POINTER(ORD(q) + 3);
+|   END;
+|
+|BEGIN
+|tail[1] := 8192;                                     { $20 $00: a space, no mark }
+|tail[2] := 8192;                                     { $20: plain }
+|SetSize(flrMenus[housekeepingMenu].menuData, 800);    { room, as the menus allow }
+|p := POINTER(ORD(flrMenus[housekeepingMenu].menuData^));
+|p := POINTER(ORD(p) + LENGTH(p^) + 1);                { past the title }
+|WHILE LENGTH(p^) <> 0 DO p := POINTER(ORD(p) + LENGTH(p^) + 4);   { to the empty item at the end }
+|item := '-';
+|A68Put;
+|item := 'Shut down Lisa';
+|A68Put;
+|item := '';                                          { the end again }
+|A68Put;
+|SetSize(flrMenus[housekeepingMenu].menuData, ORD(p) - ORD(flrMenus[housekeepingMenu].menuData^));
+|DisableItem(flrMenus[housekeepingMenu], mA68Line);
+|CalcMenuSize(flrMenus[housekeepingMenu]);
+|END;
+|
+|
+
+# called once the menus are read and the strings that change are copied
+after 6515 1 763c4276232b9358
+|   A68AddOff;                                 { Aurora68: Shut down Lisa in Housekeeping }
+
+file APDM/DESK2.TEXT
+
+# chosen: as the power switch
+after 383 1 344d9bb39bf01c3c
+|         mA68Off:                                { Aurora68: Shut down Lisa, as the power switch }
+|            BEGIN
+|            appleOff := FALSE;
+|            ShutDown;
+|            END;

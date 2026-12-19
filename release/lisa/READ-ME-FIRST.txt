@@ -494,7 +494,7 @@ seconds while the Pi joins the network. It costs nothing while no program talks 
     in it first and mount within about two seconds, before the next one goes in by itself. After a
     mounted diskette is ejected, the card's disk images stay out until the next start.
   - Lagoon stops the FujiNet while it is open; it comes back by itself afterwards.
-docs/28-lisa.md, section 85, tells how it works.
+docs/28-lisa.md, section 91, tells how it works.
 
 On a real Lisa
 --------------

@@ -1,0 +1,31 @@
+; SPDX-License-Identifier: MPL-2.0
+;
+; a68ld.text - the two calls LisaDraw's colour rules use (tools/lisa/edits/colour-draw.edits), assembled and
+; linked with LisaDraw by tools/lisa/lisa-draw.sh (docs/28-lisa.md, section 87).
+;
+; Backstory (17 December 2026). The same instructions as tools/lisa/lisagraph/a68bg.text, which LisaGraph's colour
+; rules use, under names of LisaDraw's own: the probe, and the information call of tools/lisa/a68info/a68call.asm.
+; LisaDraw has an assembly file of its own (APLD/68K), but it is Apple's, so the calls come as a file of ours. They
+; name no segment, so the Linker puts them in LisaDraw's blank segment.
+;
+;       FUNCTION A68LdThere: INTEGER; EXTERNAL;   1 on Aurora68, 0 on any other machine
+;       FUNCTION A68LdCall(reg, value: INTEGER): INTEGER; EXTERNAL;
+;
+     .FUNC A68LdThere,0
+     MOVE.L    #$4136383F,D0  ; 'A68?'
+     .WORD     $C140          ; EXG D0,D0: Aurora68 leaves 'A68!'
+     SUB.L     #$41363821,D0
+     SEQ       D0
+     AND.W     #1,D0
+     MOVE.W    D0,4(SP)
+     RTS
+
+     .FUNC A68LdCall,2
+     MOVE.L    (SP)+,A0       ; where to return to
+     MOVE.W    (SP)+,D1       ; value
+     MOVE.W    (SP)+,D0       ; reg
+     .WORD     $71A6          ; the information call
+     MOVE.W    D0,(SP)        ; the function's result
+     JMP       (A0)
+
+     .END

@@ -28,7 +28,8 @@ So each rule file is now also kept as ed scripts, in `tools/lisa/patches/NAME/`,
 file it changes, with a list (`FILES`) giving for each the release's file, its line count and its SHA-256.
 There are 37 scripts in ten patches (48 in thirteen since `bigdisk`, `desktop` and `desktop-lib`, and 51 in
 fifteen since `filer` and `desktop-filer` of 15 December, and 59 in seventeen on 16 December, the last
-one `desktop-lib`'s `HWINTL`). `tools/lisa/patches/README.md` says how to apply them by hand and with
+one `desktop-lib`'s `HWINTL`, and 68 in twenty-one on 17 December, the last `colour-lib`'s `PICTURES`).
+`tools/lisa/patches/README.md` says how to apply them by hand and with
 `tools/lisa/lisapatch.py`, which also merges several patches that touch one file (each script counts lines
 in the unchanged file, so two cannot simply be run one after the other) and makes an ordinary `diff -u`
 from the owner's own copy of the release, for the owner's own use.
@@ -65,6 +66,10 @@ one-command build was run from its first step with the scripts doing the changin
 | `desktop-lib` | LIBQD/GRAFASM, LIBWM/MENUS, FOLDERS, LIBAM/ALERTMGR, LIBHW/HWINTL: the first system library, not the kernel | 19 | nothing | fit (section 9) |
 | `filer` | APDM/DESK: the Office System's Desktop Manager, not the kernel | 1 | nothing | fit (section 9.8) |
 | `desktop-filer` | APDM/GLOBALS, DESK2: the same program | 4 | nothing | fit (section 9.8) |
+| `shut-down` | APDM/DESK, DESK2: the same program | 4 | nothing | fit (section 9.9) |
+| `colour-graph` | APBG/TTL, BG1: LisaGraph, an application | 4 | nothing; colour only where Aurora68 offers it | fit: it does nothing there (section 9.10) |
+| `colour-draw` | APLD/HDR, DRW, TXT: LisaDraw, an application | 12 | nothing; colour only where Aurora68 offers it | fit: it does nothing there (section 9.11) |
+| `colour-calc` | LIBTE/SHOCELL: the second system library (SYS2LIB), not the kernel | 4 | nothing; colour only where Aurora68 offers it | fit: it does nothing there (section 9.12) |
 
 "Fit" means that the patch changes software only and asks nothing of the hardware that a Lisa 2/5 does
 not have. It does not mean tried: nothing in this project has run on a real Lisa (section 7).
@@ -73,7 +78,10 @@ Which ones a build takes: `release` unless `--switches source`; `years`, or `yea
 with `--years YYYY`, or neither with `--years stand-in`; `clock` and `clock-years` for the Office System's
 Clock; `osversion` with `--osversion`; `cpu020` with `--cpu 68020` or `68030`; `mem` with `--ram 3` to
 `15` and `mem128` with `--ram 16` to `128`; `bigdisk` with `--bigdisk`, or with `--disk 16` to `127`,
-which needs it; `desktop`, `desktop-lib`, `filer` and `desktop-filer` with `--desktop`.
+which needs it; `desktop`, `desktop-lib`, `filer`, `desktop-filer` and `shut-down` with `--desktop` (and
+`filer` and `shut-down` with `--filer colour`); `colour-graph` with `--desktop` and the cross compiler, when
+LisaGraph is among the applications copied onto the disk, and `colour-draw` the same way for LisaDraw;
+`colour-calc` with `--desktop` and the cross compiler, with `--filer colour` (the default).
 
 ## 3. The small ones
 
@@ -671,6 +679,126 @@ and its pictures are the same dot for dot.
 
 Both are fit for a real Lisa in the sense of section 2: there the two functions answer 720 and 364 and
 the two lines of `DESK2` never do anything.
+
+### 9.9 Shut down Lisa in the Housekeeping menu (`shut-down`), 16 December 2026
+
+The owner, with no power switch on the Pi to press: "create a patch for the operating system to allow the user to
+shutdown the system from a menu (like the special menu on a mac)". Four changes to the Desktop Manager:
+
+- `APDM/DESK`, after line 148: the numbers of two new items, 12 (a line) and 13 (Shut down Lisa), after Empty.
+- before line 6,430, above the start-up routine `Initialize`: a routine `A68AddOff`. The menus are read from the
+  program's phrase file, which is Apple's and not built here, and the Window Manager has no call that adds an item, so
+  it appends the two items to the end of the Housekeeping menu's data in the form the menus keep them, disables the
+  line and measures the menu again. Apple's code later replaces Repair, Erase and Empty in place with `SetItem`, which
+  keeps what follows them.
+- after line 6,515, where the menus have been read: the call.
+- `APDM/DESK2`, after line 383, in the commands of the Housekeeping menu: item 13 calls the program's own `ShutDown`
+  with the Apple key taken as not held, which is what the power switch's event does. It says the Lisa is putting
+  things away, puts every document away, takes the disks off line, says the Lisa is turning off and turns it off; a
+  document that will not be put away, or the Apple key with a period, stops it as before.
+
+It asks nothing of the machine and does the same on a real Lisa. `lisa-filer.sh` takes it with every build but the
+plain one that is compared with the release; `build-lisa-os.sh` builds the Desktop Manager with `--desktop` or
+`--filer colour`.
+
+### 9.10 LisaGraph in colour (`colour-graph`), 16 December 2026
+
+The owner: "see about patching some of the existing office Apps to have colour. LisaGraph being the obvious
+candidate". LisaGraph already sets each series' colour as the ink before it fills a bar, an area or a pie slice, and
+on paper it sets it as the back colour too, so that the pattern's clear bits print in the colour (the fifth series
+prints red on yellow, orange). On the screen it left the back colour white: Apple's LisaGraf draws any back colour but
+white as black on a one-bit screen. Four changes to `APBG/TTL` and `APBG/BG1`:
+
+- `APBG/TTL`, after line 139, among the unit's variables: `A68BgOn`, set while the screen's back colour is a series'
+  colour (BG1 reads it).
+- after line 251, at the start of the implementation: `A68BgLib`, set once LisaGraf has been seen to leave a colour's
+  bits clear.
+- before line 276, above `SetBackColor`: a function `A68BgTint` that answers whether the screen may have the back
+  colour. Not for the Clipboard's picture, not for black or white; only on Aurora68 (the probe), with the colour plane
+  offered (register 26 reads 256) and on (register 30 reads 1); and only if erasing a bitmap of 16 by 2 pixels of its
+  own in red, off the screen, leaves the bits clear, as the library built with `--desktop` does (`colour-lib`) and
+  Apple's does not. The two calls are a small assembly file of ours, `tools/lisa/lisagraph/a68bg.text`.
+- line 278, in `SetBackColor`: the printer as before; otherwise the back colour when `A68BgTint` allows, and white
+  again the next time LisaGraph asks for white or black.
+- `APBG/BG1`, before line 707: a pie slice on a colour screen is filled solid first and then with its pattern, since
+  the colour plane gives an arc's colour only to the pixels it changes.
+
+The screen's bits are Apple's patterns in every case; on a real Lisa, without the plane, with colour off or with
+Apple's library, LisaGraph does exactly what it did. It is built by `tools/lisa/lisa-graph.sh`, which also compiles
+ten of LisaCalc's units for the interfaces of LCORBGLIB (the copy the Office System installs has none) and links them
+as that library; built without the patch, LisaGraph is Apple's, byte for byte. `build-lisa-os.sh` puts it in place of
+Apple's (`{T2}obj`) with `--desktop` and the cross compiler, when LisaGraph is on the disk.
+
+### 9.11 LisaDraw in colour (`colour-draw`), 17 December 2026
+
+Asked "LisaDraw is the next candidate: it keeps colours but sets black for the screen. Shall I patch it the same
+way?", the owner said "Yes". LisaDraw keeps a line colour and a fill colour for every object (its Color menu). When it
+prints, `SetPenToObj` sets them as the ink and the back colour, so a fill pattern prints in the line colour on the fill
+colour; on the screen it sets black and white, and shows a fill colour, when asked to, as a grey pattern of the
+colour's initial. Twelve changes to `APLD/HDR`, `APLD/DRW` and `APLD/TXT`, by the unchanged files' line numbers:
+
+- `APLD/HDR`, after line 654, among the program's variables: `A68LdOn`, set while `ShowObj` draws an object in the
+  printer's colours (DRW and TXT read it).
+- `APLD/DRW`, after line 99: `A68LdLib`, the result of the library test, made once.
+- after line 624 and before line 627, in `FillObj`: an oval, a rounded rectangle or an arc is filled first with its
+  pattern turned over, so that every pixel of it changes in the fill that follows (the colour plane gives an arc's
+  colour only to the pixels it changes).
+- before line 746, above `ShowObj`: `A68LdTint`, the same tests as LisaGraph's (Aurora68's probe, register 26 reads
+  256, register 30 reads 1, and a bitmap of 16 by 2 pixels erased in red keeps its bits clear), and `A68LdHid`, which
+  writes register 28, as the Desktop Manager's colour icons do (docs/28-lisa.md, section 62). The two calls are a
+  small assembly file of ours, `tools/lisa/lisadraw/a68ld.text`.
+- after line 749, before lines 758 and 760, after lines 766 and 792, in `ShowObj`: never while the Clipboard's
+  picture is made or a page printed; the object's own fill pattern in place of the colour's initial; for an object
+  that is not black on white, the pointer hidden while it is drawn and the plane told so, then shown again.
+- line 1148, in `SetPenToObj`: the printer's colours for the printer, as before, and for the screen while `ShowObj`
+  allows.
+- `APLD/TXT`, after line 989: a text object's fill is its own pattern, as on paper.
+
+The outlines that follow the mouse (`DrwObj`, in XOR) stay black. The screen's bits are those of Apple's LisaDraw
+with "Show Fill Patterns"; on a real Lisa, without the plane, with colour off or with Apple's library, LisaDraw does
+exactly what it did. It is built by `tools/lisa/lisa-draw.sh` (nineteen units and Apple's assembly file, linked with
+the Workshop's libraries); built without the patch, LisaDraw is Apple's, byte for byte, all sixteen segments.
+`build-lisa-os.sh` puts it in place of Apple's (`{T4}obj`) with `--desktop` and the cross compiler, when LisaDraw is
+on the disk.
+
+### 9.12 Negative numbers in red (`colour-calc`), 17 December 2026
+
+After LisaGraph and LisaDraw the owner said "LisaCalc next". LisaCalc has no colours of its own (nothing in
+APPS/APLC names one), and it does not draw its cells: the table editor in the second system library, SYS2LIB, does,
+for LisaCalc and for LisaGraph's and LisaList's tables. Its routine `shoCell` erases a cell, asks the program for
+the cell's text, and hands the text to the field editor. The colour chosen is the one a spreadsheet's user knows: a
+number below zero in red. Four changes to `LIBTE/SHOCELL` (an include file of `LIBTE/TM`), by the unchanged file's
+line numbers:
+
+- before line 5, above `shoCell`: the two calls, `ZA68TeTh` (Aurora68's probe) and `ZA68TeCa` (the information
+  call), a small assembly file of ours, `tools/lisa/lisacalc/a68te.text`, linked into the same segment.
+- before line 89, in `shoAsFld` (the part of `shoCell` that draws through the field editor): its own variables.
+- before line 122: the cell's text is a negative number when it holds a digit, only digits and the characters a
+  number is shown with (space, `$ % , . + - ( ) E e`), and a minus sign or an opening bracket before its first digit.
+  Such a cell is drawn in red if the port is the screen's, Aurora68 answers the probe, register 26 reads 256 and
+  register 30 reads 1: the pointer is hidden, the ink set to red, and register 28 written (docs/28-lisa.md, section
+  62).
+- after line 125, after the field is drawn: the ink black again and the pointer shown.
+
+Everything else, and everything on a real Lisa, on an emulator without the plane, with colour off or with Apple's
+library, is drawn exactly as before. Printing is untouched (the port is not the screen's).
+
+The library is an intrinsic library, which shapes how it is put on a disk. Programs reach its routines through a
+jump vector at the start of each segment, one entry for each routine, in the order of the routines' names: the two
+calls are named from Z so that their entries come after TEwork1's last (VISRGOFV), and every entry the disk's
+programs were linked against keeps its place (the build checks it). The segments also call each other's routines at
+their addresses, so making TEwork1 longer changes the calls into it from TEcold and TESCROLL. And the release's
+source of SYS2LIB is a little older than the library on the Office System's disks: built without the patch, six of
+the eight segments are Apple's byte for byte, including TEwork1, where `shoCell` is, but TEcold and openclos differ
+by a few instructions (in TEcold a check in the routine that writes a table to the Clipboard). So
+`tools/lisa/lisa-sys2lib.sh` builds the library twice, without and with the patch, and `tools/lisa/lisalib.py
+relink` makes the disk's library with only what the patch changes: TEwork1 and TESCROLL from the build with the
+patch (both are Apple's without it), Apple's TEcold with its 23 calls into TEwork1 moved (accepted only because the
+same move turns the plain build's TEcold into the patched build's exactly), and the other five segments Apple's.
+The library directory, INTRINSIC.LIB, which tells the loader where each segment is in its file, is changed the way
+the Workshop's IUManager changes it (`lisalib.py iuinstall`; for SYS1LIB it gives, byte for byte, the directory
+IUManager wrote). `build-lisa-os.sh` puts both files on the disk with `--desktop`, the cross compiler and the colour
+Desktop Manager.
 
 ## 10. The Pascal compiler
 

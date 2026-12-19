@@ -1,0 +1,3 @@
+706a
+     IF A68BgOn = 6868 THEN FillArc(myRect, Angle1, mySweep, black);    { Aurora68, docs/28 section 86 }
+.

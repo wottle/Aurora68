@@ -129,6 +129,18 @@ class Disk:
     def system(self):
         return any(self.has_file(name) for name in SYSTEM_FILES)
 
+    def opens_itself(self):
+        """whether the disk's window opens when the disk is put in (17 December 2026). A disk put away with
+        its window open says so in {!SaveDesktop}, in records of 14 bytes: one with 1, the disk's own entry, in
+        its word at 6. LisaList's disk and LisaWrite's first were put away so, and open their windows as they
+        go in; LisaCalc's, LisaDraw's and LisaGraph's have no such record and open none. Found by putting each in
+        and looking at the screen; a double-click on a window that is already open closes it again."""
+        for name, sfile, created, modified, length in self.files:
+            if name.lower() == '{!savedesktop}':
+                data = self.volume.read_file(sfile, length)
+                return any(data[i + 6:i + 8] == b'\x00\x01' for i in range(0, len(data) - 13, 14))
+        return False
+
     def program(self):
         """the tool whose program is on the disk, or None"""
         for e in self.tools:
@@ -312,10 +324,11 @@ def gather(folder, stage):
     return found
 
 
-def places(disk):
+def places(disk, size=None):
     """[(entry, x, y)] for what the disk's window shows, where a person would press to take each, the
     middle of the window's title bar, whether the window is a list, and the names of those whose duplicate
-    would not lie wholly in the window"""
+    would not lie wholly in the window (with SIZE, the window's bottom and right after it has been made
+    larger)"""
     own = [e for e in disk.entries if e.kind == DISK]
     if len(own) != 1:
         raise ValueError('the desktop\'s list on it has no entry for the disk itself')
@@ -333,6 +346,8 @@ def places(disk):
     # A duplicate appears some 20 pixels right of and 17 below what it was made from, its name under it
     # (about 6 pixels a letter). One that would reach under the window's scroll bars makes the Office System
     # move the window's contents to show it, and nothing in the window is then where the list says.
+    if size:
+        bottom, right = size
     wide = set()
     if not own[0].list_view:
         for e, x, y in found:
@@ -378,6 +393,11 @@ def steps(profile, path, more, tag):
         raise ValueError('no application\'s disk')
     items, title, list_view, wide = places(disk)
     items = [item for item in items if item[0].kind != EMPTY_FOLDERS]
+    grow = None
+    if wide and not list_view:
+        grow = larger(disk, items, hard_disk)
+        if grow:
+            wide = places(disk, grow[2:])[3]
     going_on = set()
     if more:
         other = Disk(more)
@@ -406,12 +426,32 @@ def steps(profile, path, more, tag):
         'wait 3',
         'quiet 5 200',
         'still 2 60',
-        'spot',
-        'dclick',
+    ]
+    if not disk.opens_itself():
+        out += ['spot', 'dclick']
+    out += [
         'wait 3',
         'quiet 4 120',
         'still 2 60',
     ]
+    if grow:
+        # the window made larger by its size box, the duplicates' room (17 December 2026, LisaWrite's disk)
+        out += [
+            'home',
+            'click %d %d' % title,
+            'wait 1',
+            'move %d %d' % (grow[0], grow[1]),
+            'wait 0.5',
+            'down',
+            'wait 0.5',
+            'move %d %d' % ((grow[0] + grow[3] - 12) // 2, (grow[1] + grow[2] - 8) // 2),
+            'wait 0.5',
+            'move %d %d' % (grow[3] - 12, grow[2] - 8),
+            'wait 1',
+            'up',
+            'wait 3',
+            'quiet 3 120',
+        ]
     for e, x, y in items:
         second = (e.number, e.name) in going_on
         if second:
@@ -456,6 +496,24 @@ def steps(profile, path, more, tag):
         'quiet 4 120',
     ]
     return out
+
+
+def larger(disk, items, hard_disk):
+    """(x, y of the window's size box, bottom, right) for a window made just large enough for the duplicates of
+    all its icons, or None if it cannot be without covering the ProFile's icon or leaving the screen (17 December
+    2026: LisaWrite's first disk, four icons in two rows in a window with room for one row of duplicates). The
+    size box is the square where the scroll bars meet, its middle 12 left of and 8 above the window's corner;
+    dragged, the corner follows the pointer (tried on LisaWrite's disk the same day)"""
+    own = [e for e in disk.entries if e.kind == DISK][0]
+    top, left, bottom, right = own.window
+    need_right = max([x + 20 + max(24, 3 * len(e.name) + 2) + 24 + 4 for e, x, y in items] + [right])
+    need_bottom = max([y + 17 + 32 + 18 + 4 for e, x, y in items] + [bottom])
+    hx, hy = hard_disk
+    if need_right > 715 or need_bottom > 359:
+        return None
+    if left - 30 <= hx <= need_right + 30 and top - 30 <= hy <= need_bottom + 30:
+        return None
+    return (right - 12, bottom - 8, need_bottom, need_right)
 
 
 def hard_disk_icon(profile_disk):

@@ -5947,9 +5947,352 @@ picture needed no change: it is made at the monitor's shape, and 720 rows of tal
 **For the Pi.** The disk must be built again with `--desktop 1920x720,tall` (the kernel and the first system
 library both change), cmdline.txt says `lisa.screen=1920x720,tall`, and the monitor runs at 1920 by 1080.
 
-## 85. A FujiNet on Serial B, in software, 15 December 2026
+## 85. Shut down Lisa in the Housekeeping menu, 16 December 2026
 
-### 61.1 What was asked
+The owner: "create a patch for the operating system to allow the user to shutdown the system from a menu (like the
+special menu on a mac) there is no power switch on this Raspberry PI so can't trigger the soft shutdown. Perhaps in
+the "Housekeeping" menu?" The Pi has had the switch as F10 since section 17.1, but nothing on the screen says so, and
+a keyboard without function keys has none.
+
+A Lisa's soft switch reaches the Desktop Manager as an event, and it answers with a routine of its own, `ShutDown`:
+"The Lisa is putting everything away before turning off", every document put away, the disks taken off line, "The Lisa
+is turning off", and then the power. Apple's debug menu already called the same routine from a menu command. So the
+new patch, `shut-down` (rules `tools/lisa/edits/shut-down.edits`, docs/30-lisa-patches.md section 9.9), gives the
+Housekeeping menu two more items, a line and Shut down Lisa, which calls `ShutDown` as the switch's event does. The
+menus are read from the Desktop Manager's phrase file, which is Apple's and is not built here, and the Window Manager
+has no call that adds an item, so a routine run at start-up appends the two to the menu's data, as the Desktop Manager
+itself rebuilds its File/Print menu. It asks nothing of the machine, and does the same on a real Lisa. The item was
+first called Turn Off, after the Lisa's own alerts; the owner, while it was being tried: "let call it "Shut down
+Lisa"".
+
+Two first tries taught something about the compiler. A line of ours that was the same as one of Apple's
+(`len: INTEGER;`) was refused by `lisaedit.py`, which keeps Apple's lines out of the rules; it has a remark of its own
+now. And the routine first wrote the three bytes after each item with range checks switched off and on again around
+it, as Apple's own code does in one place; but the file switches them on and off in several places, and switching them
+on there made eight of the program's segments longer by the checks. The bytes are now moved from two words with
+`MoveLeft`, and only the program's main segment (+294 bytes, +302 with the longer name) and `flrAll` (+16) grew.
+
+**Checked**, on the 1920x720 disk of section 84 rebuilt with it:
+- `lisapatch.py check`: 61 scripts in 18 patches, each the same as its rules.
+- In `lisarun`: Housekeeping pulled down showed the line and Shut down Lisa below Empty Wastebasket. Choosing Shut
+  down Lisa with no power switch pressed: "The Lisa is turning off", and the Lisa turned itself off.
+- With the Calculator open and the desktop made active: Shut down Lisa, and the Lisa turned itself off. Started again,
+  the Office System came back with the Calculator's window where it had been, and without the note about a disk in use
+  when the Lisa failed: as after the power switch.
+
+**For the Pi.** The disk must be built again (`build-lisa-os.sh` with `--desktop`, or `--filer colour`); the kernel
+does not change. Not yet tried on the Pi.
+
+## 86. LisaGraph in colour, 16 December 2026
+
+The owner, while the shut-down item was being built: "once you have built that, see about patching some of the
+existing office Apps to have colour. LisaGraph being the obvious candidate". Asked where to find LisaGraph: "You can
+download it from the sources I provided". The LisaGraph disk of 1984 (a DiskCopy image, one 400K disk) came from the
+collection the owner had named, into the build's software folder, and the build copied it onto the disk.
+
+**Unchanged, it is already in colour, partly.** LisaGraph (APPS/APBG, Business Graphics) gives each series a colour
+(red, blue, green, cyan, orange, magenta, yellow, black, cyan) and sets it with ForeColor before filling a bar, an area
+or a pie slice with the series' pattern. Since section 69 an ink is shown in its colour, so on Aurora68 Apple's own
+LisaGraph drew its bars as red dots on white: the pattern's set bits in the colour. On paper it was more. When it
+prints, LisaGraph also sets the series' colour as the back colour, so the pattern's clear bits print in the colour
+too: a bar is solid, and the fifth series, red dots on yellow, is orange. On the screen it leaves the back colour
+white, since Apple's LisaGraf draws any back colour but white as black on a one-bit screen and would fill every bar
+black.
+
+**The patch** (`colour-graph`, rules `tools/lisa/edits/colour-graph.edits`, docs/30-lisa-patches.md section 9.10)
+gives the screen the back colour the printer had, where that is safe: not for the Clipboard's picture, not for black
+or white, only on Aurora68 with the colour plane offered and on, and only once LisaGraf has been seen to leave a
+colour's bits clear. That last test is made the first time: LisaGraph erases a bitmap of 16 by 2 pixels of its own,
+off the screen, in red, and looks at the bits. The library built with `--desktop` (section 69) leaves them clear;
+Apple's sets them, and then nothing changes. The colour goes back to white the next time LisaGraph asks for white or
+black, which it does after each fill. Pie slices needed one more line: the colour plane gives an arc's colour only to
+the pixels the arc changes, so a slice's clear pixels kept white; on a colour screen each slice is now filled solid
+first and then with its pattern, and every pixel of it changes while its colour is set. The screen's bits are Apple's
+patterns in every case. On a real Lisa, on an emulator without the plane, with colour off or with Apple's library,
+LisaGraph draws exactly as before.
+
+**Building LisaGraph.** It is five units of its own (GRAF2D, TTL, BG1A, BG1, BG) linked with LCORBGLIB, the intrinsic
+library it shares with LisaCalc. The cross compiler could not compile TTL against the LCORBGLIB the Office System
+installs: like the Office's other libraries, that copy holds no interfaces, only code (the Workshop's copies of the
+system libraries carry them; there is no Workshop copy of LCORBGLIB). With that file off the boot volume the compiler
+takes a unit's interface from its own object, so `tools/lisa/lisa-graph.sh` compiles ten of LisaCalc's units first
+(BGENV, MATMGR, PARSER, COMPUTE, STUBS and the assembly LCASM, FEGLOBALS, COMGR, TEEXEC, LCFEXEC, with three small
+units of the OS as for the Desktop Manager), and links them as LCORBGLIB, an intrinsic library, with the Office's
+INTRINSIC.LIB for its numbers. The release's link map puts the library's modules in 16 segments, and which module
+went where gave 37 moves of the objects' own segments into them. Each of the 16 then had the length the map gives it.
+(The Office's own LCORBGLIB is a later build: each segment a few hundred bytes longer. Only the interface of the one
+built here is used; at run time LisaGraph uses the Office's library, as Apple's LisaGraph does.)
+
+A first try linked LisaCalc's units into LisaGraph itself instead, as plain units. It linked, and LisaGraph said it
+was "having technical difficulties displaying" its document: those units belong in the shared library, with their
+globals and segments where the library has them.
+
+Built without the rules, with BGLineSc merged into BGStacke (the release's link has it in one segment) and the
+segments numbered in the release's order (modules of one RTS each, as `lisa-filer.sh` does), LisaGraph is the program
+on the LisaGraph disk byte for byte: ten segments of ten. The whole build takes about thirteen seconds.
+
+**Checked** in `lisarun` (1920x720, 128 MB, the library and the Desktop Manager built from source), with the
+LisaGraph Examples folder's Getting Started torn off and opened:
+- Apple's LisaGraph: the bars red dots on white, the legend's box the same.
+- Ours: the bars and the legend's box solid red.
+- A second series typed in: its bar and legend box blue. As a pie: four slices solid red, blue, green and cyan, the
+  black-and-white screen (the `shot` beside the `cshot`) Apple's four patterns. As stacked bars: the first series
+  orange (red on yellow, as on paper), the second blue. As an area graph: solid red over solid blue.
+- The disk the one-command build made (`build-lisa-os.sh --desktop 1920x720,tall --ram 128 --compiler lpcc`, the
+  new step "building LisaGraph from source, in colour") has our LisaGraph as `{T2}obj` and shows the same.
+- Not tried: colour switched off while LisaGraph runs (lisarun has no switch for it; the patch reads register 30 at
+  every fill), and a Lisa without the plane (`--stock` takes no larger memory or screen).
+
+**For the Pi.** The disk must be built again, with LisaGraph's disk in the software folder; the kernel does not
+change. Not yet tried on the Pi.
+
+## 87. LisaDraw in colour, 17 December 2026
+
+With LisaGraph done, the owner was asked: "LisaDraw is the next candidate: it keeps colours but sets black for the
+screen. Shall I patch it the same way?" The answer: "Yes". The LisaDraw disk of 1984 came from the same collection
+as LisaGraph's, into the build's software folder.
+
+**Unchanged.** LisaDraw (APPS/APLD) keeps two colours for every object, a line colour (also a text's colour) and a
+fill colour, chosen from eight in its Color menu ("Background Color", "Line/Pattern Color", then white, black,
+yellow, green, red, magenta, blue, cyan). They are for the printer: when it prints, the routine that sets the pen
+for an object sets them as the ink and the back colour, so the fill's pattern prints in the line colour on the fill
+colour. On the screen it sets black on white. With "Show Background Colors" it shows each fill colour as a grey
+pattern of the colour's initial in place of the fill pattern; with "Show Fill Patterns" (the default) it shows no
+colour at all. Unlike LisaGraph's bars, nothing of LisaDraw came out in colour on Aurora68 before the patch.
+
+**The patch** (`colour-draw`, rules `tools/lisa/edits/colour-draw.edits`, docs/30-lisa-patches.md section 9.11)
+draws on the screen what the printer drew. ShowObj, the routine that draws an object for good, decides once for
+each object, with the tests of LisaGraph's patch (Aurora68, the colour plane offered and on, and LisaGraf seen to
+leave a colour's bits clear), and never while the Clipboard's picture is made or a page printed. Then the pen
+routine sets the object's two colours as it does for the printer, and the fill is the object's own pattern in both
+of the Color menu's modes. The outlines that follow the mouse while a shape is drawn or moved are drawn in XOR by
+another routine and stay black. Three things had to be added to that:
+- Ovals, rounded rectangles and arcs are drawn by LisaGraf's DrawArc, to which the plane gives an arc's colour only
+  at the pixels the arc changes (section 86's pie slices). They are now filled twice on a colour screen, first with
+  the pattern turned over: in the second fill every pixel changes. (LisaGraph's slices are filled solid first; the
+  turned pattern also changes a pixel that was black before.)
+- The first test moved a striped shape across the drawing and let go. The shape was right except where the pointer
+  stood when the mouse was let go: there the colour screen showed the pointer's outline, in black and white, while
+  the Lisa's own bits were right. It was the plane's rule for a moving mouse (section 60): a change the size of the
+  pointer, made within a tenth of a second of the mouse moving, keeps the colours it had. An object that is not
+  black on white is now drawn as Tetris draws its cells (section 62): the pointer hidden, register 28 written once
+  the object's colours are set, the pointer shown again after. The ghost is gone.
+- A text object's fill is drawn by the text unit, which chooses between the pattern and the initial in the same way;
+  it takes the object's own pattern too.
+The bits on the screen are those Apple's LisaDraw shows with "Show Fill Patterns", in either mode. On a real Lisa,
+on an emulator without the plane, with colour off or with Apple's library, LisaDraw draws exactly as before.
+
+**Building LisaDraw.** It is nineteen units of its own and one assembly file (APLD/68K), linked with the Workshop's
+libraries alone, so `tools/lisa/lisa-draw.sh` is shorter than `lisa-graph.sh`: SYSCALL and PSYSCALL of the OS for
+their interfaces, the nineteen units in the order of the release's own build file (APLD/EXEC), and the link in the
+order of its link list. Built without the rules it is the program on the LisaDraw disk byte for byte, all sixteen
+segments, with no merges and no ordering modules: the release's link map and the cross compiler's agree as they
+are. The whole build takes about seven seconds. The changes make the blank segment 38 bytes longer (the two calls)
+and Core 588 bytes longer; Core is 25,718 bytes, under the 32,767 a segment may have.
+
+**Checked** in `lisarun` (1920x720, 128 MB, the library and the Desktop Manager built from source), with the
+disk the one-command build made (the new step "building LisaDraw from source, in colour" put ours there as
+`{T4}obj`) and the LisaDraw Examples folder's Getting Started torn off and opened:
+- The example as it was: black and white, as before (none of its objects has a colour).
+- A rectangle given a green fill: solid green, its frame black. An oval drawn and given cyan: solid cyan.
+- A rounded rectangle with a striped fill, yellow fill colour and red line colour: red stripes on yellow. An arc with
+  a dotted fill, magenta and blue: blue dots on magenta, its edge blue. A text typed and given red: red.
+- The same with "Show Background Colors": the same colours. The black-and-white screen (`shot`) in every case:
+  Apple's patterns, as Apple's LisaDraw shows them with "Show Fill Patterns".
+- The document closed with the Lisa's power and opened again: the colours as they were. The arc's line colour
+  changed to green: green dots and a green edge, nothing of the blue left. The striped shape dragged across the
+  drawing: drawn in its new place with no colours left behind, and (after the second change above) none missing
+  under the pointer.
+- The example's two boxes, Eastern and Western, and its title took no colour: they are locked, and Apple's LisaDraw
+  (put back on the same disk) leaves them as they were too.
+- Not tried: colour switched off while LisaDraw runs, a Lisa without the plane, printing, and the Clipboard.
+
+**For the Pi.** The disk must be built again, with LisaDraw's disk in the software folder; the kernel does not
+change. Not yet tried on the Pi.
+
+## 88. LisaCalc in colour, 17 December 2026
+
+After LisaDraw the owner said: "LisaCalc next". The LisaCalc disk of 1984 came from the same collection as the
+other two, into the build's software folder.
+
+**Where LisaCalc draws.** LisaCalc (APPS/APLC) names no colour anywhere, and it does not draw its cells. The table
+editor in the second system library, SYS2LIB, does, for LisaCalc and for LisaGraph's and LisaList's tables: its
+routine `shoCell` erases a cell, asks the program for the cell's text (LisaCalc's matrix manager), and hands the
+text to the field editor of SYS1LIB to draw. What a cell holds (a number, text, a formula) is the program's; the
+table editor sees only the text shown. So the colour went into SYS2LIB, and it is the one a spreadsheet's user
+knows: **a number below zero in red.**
+
+**The patch** (`colour-calc`, rules `tools/lisa/edits/colour-calc.edits`, docs/30-lisa-patches.md section 9.12) is
+four changes to `LIBTE/SHOCELL`. Before the field is drawn, its text is looked at: a negative number is text that
+holds a digit, nothing but digits and the characters a number is shown with (space, `$ % , . + - ( ) E e`), and a
+minus sign or an opening bracket before its first digit. Such a cell is drawn in red if the port is the screen's,
+Aurora68 answers the probe, and the colour plane is offered (register 26 reads 256) and on (register 30 reads 1),
+with the pointer hidden and register 28 written, as LisaDraw's objects are (section 87); then the ink is black again
+and the pointer shown. Everything else, and everything on a real Lisa, on an emulator without the plane, with
+colour off or with Apple's library, is drawn as before; printing is untouched. The two calls are a small
+assembly file, `tools/lisa/lisacalc/a68te.text`, linked into the same segment.
+
+**Building SYS2LIB.** Like SYS1LIB (section 38), the release has lost the exec files that built it, and keeps the
+link map of Apple's build ("Linkmaps and Misc. 3.0", 16 objects in order, and in which of the library's eight
+segments each routine went) and the exec file that assembled its three assembly files (BUILD/MAKE/ASYS2LIB).
+`tools/lisa/lisalib.py` now takes `--library sys2lib` and reads those, as it reads SYS1LIB's three files. Three
+things were new:
+- The units test compile-time variables that SYS1LIB's units set in their interfaces (`fSymOK`, in UnitStd). The
+  Workshop's compiler takes them from the intrinsic library; the cross compiler took them only from a unit's own
+  object, and stopped ("Undefined compile-time variable"). The plan now compiles the 24 units of SYS1LIB these use
+  first, for their interfaces only (they are not linked).
+- LIBTE/LCUT ends with a line holding only the byte $FF, after its last `end.`. The Workshop's compiler stops reading
+  at `end.`; the cross compiler read on and stopped at the byte. That line is left out for SYS2LIB (not in general:
+  a rule of the Desktop Manager's patch is placed by such a line).
+- The release keeps no map of the sources' segment names to the library's (for SYS1LIB the installer's link file
+  had one). It is worked out: each module of the 16 objects is looked up in Apple's link map, and a segment name
+  goes where its modules went. The twelve names agree without exception: TEopen2 to TEcold, TEscrol to TESCROLL,
+  TEwork2 to TEwork1, the rest to themselves.
+The 40 units and 3 assembly files compile in about six seconds and link as an intrinsic library with the cross
+linker (`-i`, the Office System's INTRINSIC.LIB for the unit and segment numbers). Built without the patch, six of
+the eight segments are, byte for byte, the code of SYS2LIB on the Office System's disks; TEcold (32 bytes, a check
+in the routine that writes a table to the Clipboard) and openclos (four bytes, and a routine's debugging name)
+differ: the disks' library was built from slightly later source than the release's. TEwork1, where `shoCell` is, is
+the same.
+
+**Putting it on the disk.** Two properties of an intrinsic library decided how:
+- Programs reach its routines through a jump vector at the start of each segment, one entry for each routine, in
+  the order of the routines' names, and they were linked against those places. The two calls are named from Z
+  (`ZA68TeTh`, `ZA68TeCa`), so their entries come after TEwork1's last (VISRGOFV); the build checks that the 90
+  entries before them are those of the plain build, in order.
+- The segments call each other's routines at their addresses, not through the vector: the patch makes TEwork1 342
+  bytes longer, and the calls into it from TEcold and TESCROLL change with it. A first try that took TEwork1 alone
+  from the build would have left Apple's TEcold and TESCROLL calling the old places.
+So `tools/lisa/lisa-sys2lib.sh` builds the library twice, without and with the patch (fifteen seconds), and
+`lisalib.py relink` makes the disk's library from the disk's own: TEwork1 and TESCROLL from the build with the patch
+(both are Apple's byte for byte without it), Apple's TEcold with its 23 calls into TEwork1 moved to the new places
+(accepted only because the same move turns our plain TEcold into our patched TEcold exactly, and moves 23 calls in
+both), and the other five segments Apple's. Then the library directory, INTRINSIC.LIB, which tells the loader where
+each segment lies in its file and how long it is, is changed as the Workshop's IUManager changes it
+(`lisalib.py iuinstall`): IUManager's run in section 38 changed only those fields, and the host-side step gives,
+from the same two inputs, IUManager's directory for SYS1LIB byte for byte. `build-lisa-os.sh` puts both files on
+the disk with `--desktop`, the cross compiler and the colour Desktop Manager (the new step "building the second
+system library (the table editor) from source, in colour").
+
+**Checked** in `lisarun` (1920x720, 128 MB, both libraries and the Desktop Manager built from source), with the disk
+the one-command build made (8 minutes 30, LisaCalc, LisaDraw and LisaGraph copied in one start). The Office System
+started and LisaCalc Paper was torn off and opened:
+- Typed in column A and B: 100, -42, -7.25, 3.5, -0.5, .001: the negative ones red, the others black. Text
+  ("Net-loss", and "=A2*2" and "+A1*-1", which LisaCalc took as text) black. "(5)" typed as text is red too: the
+  table editor cannot tell a number shown in brackets from text that looks like one.
+- Formulas typed in the formula line: D1 = A2*2 showed -84 in red, D2 = A1+A2+A3 showed 50.75 in black. Then A2
+  changed to 42 and A1 to -100: A2 and D1 (now 84) black with nothing of the red left, A1 and D2 (-65.25) red.
+- The selected cell is inverted as before (white on black). The black-and-white screen (`shot`) in every case is the
+  Lisa's own, as Apple's library draws it.
+- Not tried: colour switched off while LisaCalc runs, a Lisa without the plane, printing, LisaGraph's and LisaList's
+  tables, scrolling a sheet with red cells.
+
+**For the Pi.** The disk must be built again, with LisaCalc's disk in the software folder (the library is changed
+for every build with `--desktop` and the cross compiler, LisaCalc or not); the kernel does not change. Not yet tried
+on the Pi.
+
+## 89. LisaList and LisaWrite in colour, 17 December 2026
+
+Asked whether LisaList should be next, the owner said: "Yes and Lisa write". The LisaList disk and the two LisaWrite
+disks of 1984 came from the same collection as the others, each into the build's software folder.
+
+**LisaList needs nothing of its own.** Its table is SYS2LIB's table editor, the one LisaCalc's cells are drawn by, so
+the red of section 88 is already there. One thing was found in trying it: the example's money column (Getting Started,
+"Sales Last Qtr") has the format `$999,999`, and LisaList refuses a minus sign in it ("Sign not allowed. Format is:
+$999,999"). With the column's format changed to `-$999,999` (List, What Order & Format?), "-500" and "-1234" are
+shown as "-$ 500" and "-$ 1,234" in red, the other amounts black. A list's user who wants red must give the column a
+format that allows a sign.
+
+**LisaWrite cannot be built from the release.** Its spelling checker's unit uses three units whose sources are not
+in the release (only two of the checker's files are), so it does not compile, and a program calls between its
+segments through a jump table fixed at its link: a segment cannot be rebuilt alone. What LisaWrite has of colour is
+pictures: a LisaDraw drawing pasted into it keeps its colours as picture comments 108 and 109 (a long colour each, for
+the ink and the paper), which LisaDraw writes only when it makes the Clipboard's picture. LisaWrite honours them with
+a comment routine of its own, which it installs only while printing; on the screen LisaGraf's `StdComment` gets them,
+and Apple's ignores every comment. So the colour went into the library, beside the rest of `colour-lib`:
+`LIBQD/PICTURES`, before line 35, at the start of `StdComment`. While a picture is played back (not recorded), a
+comment 108 or 109 of four bytes with its data sets the port's ink or paper to the colour, if the port draws on the
+screen, Aurora68 answers the probe and the colour plane is offered (register 26 reads 256) and on (register 30 reads
+1). DrawPicture keeps the port as it found it and starts with black on white, so the colours last only while the
+picture is drawn. Every program that draws a picture with these comments gets them; on a real Lisa, without the
+plane, with colour off or with Apple's library, the comments are ignored as before. Printing is untouched.
+
+**A whole oval in colour.** Shown in LisaWrite, the yellow oval of a pasted drawing was yellow only where its pattern
+had black bits: the board gives an arc's pair only to the pixels the drawing changes (section 69), and a fill over
+white paper leaves the white pixels as they were. LisaGraph's pie (section 86) and LisaDraw (section 87) had each
+worked round this in their own code by drawing a shape twice; LisaWrite cannot be changed. The board and the library
+now do it for everyone:
+- `colourDrawBegin` (`lisa_board.c`) answers 2 instead of 1 for an arc drawn with a pattern in a copy mode (mode 8,
+  `patCopy`) when the colour matters: the pair given is not black on white, or some pixel under the clip on the screen
+  has a pair that is not (`colourAnyPair`), which the plain fill would leave behind.
+- The library's DrawArc hook, answered 2, draws the shape once with the pattern turned over (the mode with bit 2 set,
+  `notPatCopy`), writes register 30 with phase 3 ("again": the board takes a new picture of the pixels under the
+  shape), and draws it as asked. Every pixel of the shape changes between the two pictures and takes the pair. A
+  board that answers only 1 (any before this) gets one drawing, as before; XOR modes and plain black on white are drawn
+  once.
+- `tools/lisa/drawtest.c` checks it (134 checks): plain over plain is 1, a pair over yellow is 2 and phase 3 colours
+  every pixel of a diamond-shaped stand-in for the arc and none around it, phase 3 with nothing begun is refused, a
+  plain pair over a red window is 2, XOR is 1.
+
+**Copying the software.** The build at first copied neither program (the one-start copier of section 75):
+- LisaList's disk and LisaWrite's first disk open their window by themselves when inserted (their saved desktop
+  records the window open); the copier's double-click then closed it. `lisasoft.py` reads the disk's saved desktop
+  and does not double-click such a disk.
+- LisaWrite's window was too small to hold the copies of its icons beside them. The copier now makes such a window
+  larger, by its size box, enough for the copies, as long as the window stays on the screen and leaves the ProFile's
+  icon uncovered (a first try covered it).
+With both, a build copies the five programs in one start (9 minutes, LisaWrite's dictionary from its second disk).
+
+**Checked** in `lisarun` (1920x720, 128 MB, the one-command build):
+- LisaList: the example's money column as above, red where below zero.
+- LisaWrite: in LisaDraw a yellow oval with a red frame, a cyan rectangle and a magenta rounded rectangle, Select All,
+  Copy; LisaWrite Paper torn off and opened, Paste: the three shapes in their colours. Counted in the oval's box: 10,996
+  yellow pixels, 402 red (the frame), the rest white outside the oval and the frame's black corners. The
+  black-and-white screen is Apple's drawing in both.
+- LisaGraph's example as a pie: every slice whole in its colour, its patterns right on the black-and-white screen.
+- `drawtest` 134 checks, `colourtest` 253, `desktest` 113, all passed; `lisapatch.py check --src`: 21 patches, 68
+  scripts.
+- Not tried: colour switched off, a Lisa without the plane, printing, a LisaWrite document saved and opened again.
+
+**For the Pi.** The kernel changes (the board's answer 2 and phase 3), and the disk must be built again with
+LisaList's disk and both LisaWrite disks in the software folder. Not yet tried on the Pi.
+
+## 90. The applications with colour off and on a Lisa without Aurora68, 17 December 2026
+
+The owner: "Check apps behave with colour off and work on a standard black and white Lisa". Every colour change of
+sections 69 and 86 to 89 asks first: the probe (a Lisa without Aurora68 does not answer it), then whether the plane is
+offered (register 26 reads 256) and, before it draws anything in colour, whether it is on (register 30, which reads 1
+only while the plane is offered and not switched off). Three states were tried against the colour one:
+- **switched off**, as the Aurora68 tool switches it: the probe answers, the plane is offered, register 30 reads 0;
+- **no plane**, as the Pi's `lisa.colour=off`: the probe answers, register 26 reads 0;
+- **no Aurora68**, a Lisa as Apple made it (`lisarun --stock`: no probe, no information call, a 68000 with 2 MB and
+  the 720 by 364 screen), with a disk built for one.
+
+`lisarun --colour on|off|none` (new) starts the Lisa with the plane on, switched off, or not offered.
+
+**Colour off and no plane.** The disk of section 89 (128 MB, 1920 by 720) with the same four scripts in each state:
+LisaGraph's example made a pie; LisaCalc's cells 100, -42, -7.25, 3.5 and two formulas; a yellow oval with a red
+frame, a cyan rectangle and a magenta rounded rectangle in LisaDraw, copied and pasted into LisaWrite Paper;
+LisaList's example with its money column formatted to take a sign. In both states not one pixel of the five screens
+had a colour (against 123 to 74,241 with colour on), and the black-and-white screens were the same, pixel for pixel,
+as with colour on and as each other: the colour is only ever in the plane, and the Lisa's own screen is Apple's
+drawing in every state. The one difference, 19 pixels in LisaWrite, was its blinking caret. Each run had the same
+count of bus errors (the Lisa's memory probes) as its colour run.
+
+**A Lisa without Aurora68.** `build-lisa-os.sh --disk 10 --desktop 1920x720,tall` and no `--ram` builds for a 68000
+with 2 MB, a 10 MB ProFile, and still with every colour patch (they are taken with `--desktop` and the cross
+compiler): 9 minutes 18, the five applications copied and opened in one start. In `lisarun --stock` the Office System
+started, the tools' icons plain black and white, and the four scripts ran as on the larger machine: the pie in its
+patterns, LisaCalc's -42 and -84 black, LisaDraw's three shapes, the same three pasted into LisaWrite, LisaList's "-$
+500" and "-$ 1,234" black. No colour, no error, and the same bus-error counts.
+
+**Not tried:** colour switched off and on again while an application is open (the plane is then cleared and what is
+drawn from then on is in colour, lisa_board.h level 11; the script has no way to write the register), printing, and
+a real Lisa: what a real one adds to `--stock` is its own timing and its own ProFile.
+
+## 91. A FujiNet on Serial B, in software, 15 December 2026
+
+### 91.1 What was asked
 
 The owner: on the Pi 3 the Office System's applications run well, but the newer FujiNet programs do not: Lisa
 Store says "Looking for the FujiNet...", and LisaFuji and Tim O'Connor's other tools find nothing on Serial B.
@@ -5959,7 +6302,7 @@ responder from that LisaEm fork, Riptide's TCP/IP and an HTTPS client in the car
 section 33; GPL-2.0, outside the kernel as before), and the `M:` device putting a downloaded diskette straight
 into the Sony drive. Unmodified Lisa programs; nothing slower while no program talks on Serial B.
 
-### 61.2 How it works
+### 91.2 How it works
 
 - **The card's side** (Riptide, its docs/LISA.md): `src/lisa/fujibus.c` is the responder (the `N:` network
   device, the clock, `M:`), `fuji_http.c` an HTTP and HTTPS client with BearSSL 0.6 (TLS 1.2, trust anchors
@@ -6047,7 +6390,7 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
 - **Lagoon** (section 51), or any tool that loads the card itself, stops the FujiNet while it holds the card:
   Serial B's bytes are lost meanwhile, and the next byte after the tool lets go starts the host's card again.
 
-### 61.3 What was run
+### 91.3 What was run
 
 - `serialtest` (new, 133 checks since 17 December 2026: the rate the Lisa programs, 9600 and 19200 with Lisa OS's
   time constants, each about its character time and 19200 twice as fast, unprogrammed and absurd values at 9600,
@@ -6092,7 +6435,7 @@ into the Sony drive. Unmodified Lisa programs; nothing slower while no program t
   (above). Riptide's `Makefile.lisa` has `FUJI=0` for a card without the FujiNet; with such a card set
   `lisa.serialb=off`.
 
-### 61.4 Not run
+### 91.4 Not run
 
 - The changes of 16 December on a Pi (the receiver rule, the card's turns, TLS 1.2 only, the network time
   read as one, `lisa.serialb=fast`): built and tested on the PC only. A large download over Serial B (an

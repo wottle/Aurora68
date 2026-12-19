@@ -66,7 +66,11 @@ python3 tools/lisa/lisapatch.py list
 | `filer` | 1 | The Office System's Desktop Manager: what it needs to be compiled on the Workshop |
 | `desktop-filer` | 4 | The Desktop Manager takes the screen's size from LisaGraf: windows and icons go anywhere on a larger screen |
 | `colour-icons` | 4 | The Desktop Manager draws a tool's icon in its colours where the colour plane is offered |
-| `colour-lib` | 5 | LisaGraf tells the colour plane what it draws, and draws a coloured ink as black where the plane is offered |
+| `colour-lib` | 6 | LisaGraf tells the colour plane what it draws, and draws a coloured ink as black where the plane is offered; a picture's colour comments are shown on the screen |
+| `shut-down` | 4 | Shut down Lisa in the Desktop Manager's Housekeeping menu: the Lisa puts everything away and turns off, as with its power switch |
+| `colour-graph` | 4 | LisaGraph fills its bars, areas and pie slices in their colours on the screen, as it did on paper, where the colour plane is offered |
+| `colour-draw` | 12 | LisaDraw shows its shapes, lines and text in the colours its Color menu gives them, as it did on paper, where the colour plane is offered |
+| `colour-calc` | 4 | the table editor in SYS2LIB shows a negative number in red in LisaCalc's (and LisaGraph's and LisaList's) tables, where the colour plane is offered |
 
 `release`, `years` (or `years-from`), `osversion`, `bigdisk` and the three Clock patches
 change only software and ask nothing of the machine. (`bigdisk` changes the ProFile
@@ -82,6 +86,22 @@ apart from the kernel (`tools/lisa/lisa-syslib.sh`); its scripts are for files u
 that is the Office System's desktop, which is built by itself (`tools/lisa/lisa-filer.sh`);
 their scripts are for files under `APPS/APDM`. Like the other two for the larger screen,
 `desktop-filer` changes nothing on a machine that offers none.
+`shut-down` (16 December 2026) is for the Desktop Manager too, and asks nothing of the machine: a
+Housekeeping menu item that does what the power switch does (docs/28-lisa.md, section 85).
+`colour-graph` (16 December 2026) is for LisaGraph, an application built by itself
+(`tools/lisa/lisa-graph.sh`, with `tools/lisa/lisagraph/a68bg.text`); its scripts are for files
+under `APPS/APBG`. Where Aurora68 offers the colour plane and LisaGraf leaves a colour's bits
+clear (`colour-lib`), the screen gets the back colour LisaGraph gave only the printer, so a
+bar is filled in its colour; elsewhere nothing changes (docs/28-lisa.md, section 86).
+`colour-draw` (17 December 2026) does the same for LisaDraw (`tools/lisa/lisa-draw.sh`, with
+`tools/lisa/lisadraw/a68ld.text`); its scripts are for files under `APPS/APLD`. Where the
+colour plane is offered, an object is drawn in its line and fill colours as LisaDraw drew it
+only for the printer; elsewhere nothing changes (docs/28-lisa.md, section 87).
+`colour-calc` (17 December 2026) is for the second system library, SYS2LIB, built by
+`tools/lisa/lisa-sys2lib.sh` (with `tools/lisa/lisacalc/a68te.text`); its script is for
+`LISA_OS/LIBS/LIBTE/LIBTE-SHOCELL.TEXT`, the routine of the table editor that draws a cell. Where
+the colour plane is offered, a cell whose text is a negative number is drawn in red; elsewhere
+nothing changes (docs/28-lisa.md, section 88).
 `colour-icons` (later that day) is for the Desktop Manager too: an icon whose font carries
 colour layers (`tools/lisa/lisaicon.py`) is drawn again, layer by layer, in each layer's
 colour, through Aurora68's information call (register 26 for the colour, register 28 to
@@ -94,6 +114,10 @@ DrawLine tell the board before and after they draw (register 30), and ColorMap l
 mode as it is while the plane is offered (docs/28-lisa.md, section 69). Its scripts are for
 files under `LIBS/LIBQD`, beside `desktop-lib`'s. On a machine that does not answer the
 probe, a real Lisa among them, the routines run as Apple's.
+On 17 December 2026 it gained a script for `LIBS/LIBQD/PICTURES`: `StdComment` sets the port's
+ink or paper from a picture's comments 108 and 109 on the screen, so LisaDraw's drawings pasted
+into LisaWrite keep their colours; and DrawArc draws a shape twice, its pattern turned over the
+first time, when the board answers 2 (docs/28-lisa.md, section 89).
 
 ## Applying them
 
