@@ -9240,3 +9240,21 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
    Verified on the PC at 15 and 128 MB with the same script: Lisa Store 1.10 opens after the update ("Lisa Store is updated to version 1.10.").
    Not yet run on a Pi. The theory in the owner's hand-off (`docs/aurora68-handoff-update-hang.md` of the Lisa Store repository: the memory edits' 32-bit
    records, or the order of freeing a loaded program) was not the cause: the free chain and the regions' records were not touched by it.
+
+202. **`tools/lisa/lisa-app.sh`: an Office System tool of one's own built, tested and put on a floppy on the PC (20 December 2026, branch `lisa-app`).**
+   The owner's way of making an app (1000 Miles, Lisa Store, AI Chat) was LisaEm and the Workshop, the source sent over a serial line, a compile there,
+   another LisaEm to look at the result, and a floppy made by hand. Now `lisa-app.sh [-c lisa-app.conf] build|floppy|test|all`, run for the app's folder
+   (a shell config names the tool's number, its units in compile and link order, the last release's floppy and a reference screen):
+   - `build` compiles and links the units with the cross compiler of `lisa-lpcc.sh` and the Workshop's libraries of the one-command build: 36 seconds for
+     all of it on 1000 Miles, the build itself about ten. The seven units compiled with no error; the 25,436 bytes of code are those of the Workshop's
+     own build, byte for byte (the object's two name tables are 300 bytes shorter; they are not code). A compile error stops it with the compiler's words;
+     so do 32 KB of globals and a code segment past 32,767 bytes.
+   - `floppy` puts the program on a copy of the last release's floppy (its phrase file and its icon are the template's: the Lisa's Alert tool, which
+     makes the phrase file, is not run here, and nothing makes the icon), padded to the length the template gave it, since `lisaput.py` replaces a
+     file on a floppy only by one of the same length. `check_dc42.py` says OK.
+   - `test` puts the floppy in the drive of a Lisa on the stock Office System in lisarun (`lisa-software.sh`), the icon carried to the hard disk, the tool
+     opened, and compares its screen with a reference. On 1000 Miles, against the screen of the Workshop-built floppy: 0 pixels differ; with the deck's
+     back tile drawn black instead of gray, 4,633 do and the test fails. (`lisa-software.sh`'s own verdict reads the menu bar and takes any tool with a
+     bar of its own for a Lisa that went down, the Workshop's floppy included: only its screen is used.)
+   Not done: the phrase file and icon from source, a floppy with more room than the template's, a test on the Aurora68 disk at 1024 by 768.
+   The reference screen shows Apple's Office System around the tool: keep it out of a public repository, or compare a region of it (`REGION=`).
