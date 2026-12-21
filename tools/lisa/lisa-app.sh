@@ -4,17 +4,20 @@
 # tools/lisa/lisa-app.sh - builds, tests and packs an Office System tool of one's own, from its Lisa Pascal source,
 # on the PC: no Workshop, no serial transfer, no exec files and no LisaEm.
 #
-#   tools/lisa/lisa-app.sh [-c lisa-app.conf] build|floppy|test|all [--update-ref]
+#   tools/lisa/lisa-app.sh [-c lisa-app.conf] build|phrase|floppy|test|all [--update-ref]
 #
 #   build     the units compiled and linked with the Lisa Pascal cross compiler (as lisa-lpcc.sh does for Aurora68's
 #             own tools), in seconds: OUT/NAME.OBJ. Stops at the first error, with the compiler's own words
-#   floppy    OUT/NAME.dc42: the program put on a copy of the last release's floppy (FLOPPY_TEMPLATE), which brings
-#             the tool's phrase file and icon. The program is padded to the length the template gave it: on a
-#             floppy image lisaput.py replaces a file only by one of the same length
+#   phrase    the phrase file (menus, alerts, status text) made from PHRASE_SRC by the Workshop's own Alert tool, run
+#             in lisarun on the Workshop's disk (seconds): OUT/tool.phrase. Its output is the Workshop's, byte for byte
+#   floppy    OUT/NAME.dc42: the program (and the phrase file, when there is a PHRASE_SRC) put on a copy of the last
+#             release's floppy (FLOPPY_TEMPLATE), which brings the icon. Each is padded with zeros to the length the
+#             template gave it: on a floppy image lisaput.py replaces a file only by one of the same length. A file
+#             longer than its place stops the build: the template needs more room
 #   test      the floppy put in the drive of a Lisa running the stock Office System in lisarun (lisa-software.sh: the
 #             icon duplicated and carried to the hard disk, as a person does it), the tool then opened, and its screen
 #             compared with a reference (REF, a PBM). The first run, or --update-ref, makes the reference
-#   all       the three, in that order
+#   all       build, phrase (when there is a PHRASE_SRC), floppy and test, in that order
 #
 # The config is a shell file in the app's folder (default ./lisa-app.conf), relative paths taken from there:
 #
@@ -24,7 +27,9 @@
 #   SRC=src                      the folder of NAME-UNIT.TEXT files
 #   UNITS="LOGIC ICONS ..."      compile order: a unit before those that use it, the main program last
 #   LINK="MAIN GLOBALS ..."      link order: the main program first. IOSPASLIB and SYS1LIB follow by themselves
-#   FLOPPY_TEMPLATE=dist/x.dc42  a floppy of the same tool already made (it has the phrase file and the icon)
+#   PHRASE_SRC=src/X-ALERTS.TEXT the phrase file's source (none: the template's phrase file is kept)
+#   FLOPPY_TEMPLATE=dist/x.dc42  a floppy of the same tool already made (it has the icon, and the phrase file when
+#                                there is no PHRASE_SRC)
 #   REF=tests/lisa/opened.pbm    the reference screen
 #   MAXDIFF=0                    how many pixels may differ from it (a game's random hand, a clock: raise it, or
 #                                keep to a region with REGION="x0 y0 x1 y1", in pixels)
@@ -49,7 +54,7 @@ if [ "$1" = -c ]; then conf=$2; shift 2; fi
 cmd=$1; shift || true
 update=
 [ "$1" = --update-ref ] && update=1
-case $cmd in build|floppy|test|all) ;; *) sed -n '/^#   tools/,/^#   all /p' "$0" | sed 's/^# *//' >&2; exit 2 ;; esac
+case $cmd in build|phrase|floppy|test|all) ;; *) sed -n '/^#   tools/,/^#   all /p' "$0" | sed 's/^# *//' >&2; exit 2 ;; esac
 [ -f "$conf" ] || { echo "lisa-app: no $conf" >&2; exit 2; }
 appdir=$(cd "$(dirname "$conf")" && pwd)
 cd "$appdir"
@@ -110,23 +115,70 @@ do_build() {
     echo "lisa-app: build: $UNITS: $(wc -c < "$OUT/$PREFIX.OBJ") bytes, globals ${g:+$(($1 + $2))}"
 }
 
+do_phrase() {
+    [ -n "$PHRASE_SRC" ] || { echo "lisa-app: no PHRASE_SRC in the config" >&2; exit 2; }
+    wk=$LISA_HOME/out/workshop
+    for f in workshop-profile.dc42 workshop-pm.bin; do
+        [ -f "$wk/$f" ] || { echo "lisa-app: no $wk/$f: the Workshop of the one-command build" >&2; exit 2; }
+    done
+    ph=$OUT/phrase
+    rm -rf "$ph"
+    mkdir -p "$ph/shots"
+    # the Alert tool is on the Workshop's ninth disk
+    found=
+    for d in "$LISA_HOME"/workshop/*.dc42; do
+        if $py "$here/lisafs.py" "$d" get ALERT "$ph/alert.obj" > /dev/null 2>&1; then found=1; break; fi
+    done
+    [ -n "$found" ] || { echo "lisa-app: no ALERT program on the Workshop's disks in $LISA_HOME/workshop" >&2; exit 2; }
+    $py "$here/lisatext.py" to-lisa "$appdir/$PHRASE_SRC" "$ph/alerts.text"
+    $py "$here/lisaput.py" "$wk/workshop-profile.dc42" "$ph/wk.dc42" "ALERT=$ph/alert.obj" "$PREFIX/ALERTS.TEXT=$ph/alerts.text" \
+        > "$ph/put.log" 2>&1 || { cat "$ph/put.log" >&2; exit 1; }
+    cp "$wk/workshop-pm.bin" "$ph/wk-pm.bin"
+    cat > "$ph/phrase.lsc" << EOF2
+busy 300
+idle 5 900
+type R
+idle 3 300
+type ALERT\\n
+idle 5 600
+type $PREFIX/ALERTS.TEXT\\n
+idle 5 600
+type {T$TOOL}\\n
+idle 8 1200
+shot \${OUT}/phrase.pbm
+end
+EOF2
+    lisarun=$top/build/lisa/lisarun
+    [ -x "$lisarun" ] || "$here/build.sh" > /dev/null 2>&1
+    rom() { for f in "$LISA_HOME/roms/$1"*; do [ -f "$f" ] && { echo "$f"; return; }; done; echo "lisa-app: no ROM $1 in $LISA_HOME/roms" >&2; exit 2; }
+    OUT="$ph" "$lisarun" --hi "$(rom 341-0175)" --lo "$(rom 341-0176)" --io "$(rom 341-0290)" --prom "$(rom 342-0172)" \
+        --profile "$ph/wk.dc42" --pm "$ph/wk-pm.bin" --date now --years real --speed 16 --script "$ph/phrase.lsc" \
+        --screen "$ph/last.pbm" > "$ph/run.log" 2>&1 || { tail -5 "$ph/run.log" >&2; echo "lisa-app: the Workshop's run did not finish ($ph/run.log)" >&2; exit 1; }
+    $py "$here/lisa-app-png.py" "$ph/phrase.pbm" "$ph/phrase.png" 2> /dev/null || true
+    if ! $py "$here/lisafs.py" "$ph/wk.dc42" get "{T$TOOL}PHRASE" "$OUT/tool.phrase" 2> /dev/null; then
+        echo "lisa-app: the Alert tool made no phrase file: what it said is in $ph/phrase.png" >&2
+        exit 1
+    fi
+    echo "lisa-app: phrase: $PHRASE_SRC: $(wc -c < "$OUT/tool.phrase" | tr -d ' ') bytes (the Alert tool's words: $ph/phrase.png)"
+}
+
 do_floppy() {
     [ -f "$OUT/$PREFIX.OBJ" ] || do_build
     [ -n "$FLOPPY_TEMPLATE" ] && [ -f "$appdir/$FLOPPY_TEMPLATE" ] || { echo "lisa-app: FLOPPY_TEMPLATE= is not a floppy" >&2; exit 2; }
     tmpl=$appdir/$FLOPPY_TEMPLATE
     want=$($py "$here/lisafs.py" "$tmpl" | awk -v n="{T$TOOL}Obj" 'tolower($NF) == tolower(n) { print $1 }')
     [ -n "$want" ] || { echo "lisa-app: $FLOPPY_TEMPLATE has no {T$TOOL}Obj" >&2; exit 2; }
-    have=$(wc -c < "$OUT/$PREFIX.OBJ" | tr -d ' ')
-    if [ "$have" -gt "$want" ]; then
-        echo "lisa-app: the program is $have bytes and the template's room for it $want: the floppy needs a template with more room" >&2
-        exit 1
+    pairs="{T$TOOL}Obj=$OUT/padded.obj"
+    $py "$here/lisa-app-pad.py" "$OUT/$PREFIX.OBJ" "$OUT/padded.obj" "$want" || { echo "lisa-app: the program: the floppy needs a template with more room" >&2; exit 1; }
+    if [ -n "$PHRASE_SRC" ]; then
+        [ -f "$OUT/tool.phrase" ] || do_phrase
+        pwant=$($py "$here/lisafs.py" "$tmpl" | awk -v n="{T$TOOL}PHRASE" 'tolower($NF) == tolower(n) { print $1 }')
+        $py "$here/lisa-app-pad.py" "$OUT/tool.phrase" "$OUT/padded.phrase" "$pwant" || { echo "lisa-app: the phrase file: the floppy needs a template with more room" >&2; exit 1; }
+        pairs="$pairs {T$TOOL}PHRASE=$OUT/padded.phrase"
     fi
-    $py - "$OUT/$PREFIX.OBJ" "$OUT/padded.obj" "$want" << 'EOF'
-import sys
-d = open(sys.argv[1], 'rb').read()
-open(sys.argv[2], 'wb').write(d + b'\0' * (int(sys.argv[3]) - len(d)))
-EOF
-    $py "$here/lisaput.py" "$tmpl" "$OUT/$slug.dc42" --replace "{T$TOOL}Obj=$OUT/padded.obj" > "$OUT/floppy.log" 2>&1 ||
+    have=$(wc -c < "$OUT/$PREFIX.OBJ" | tr -d ' ')
+    # shellcheck disable=SC2086 # $pairs: NAME=FILE words without spaces
+    $py "$here/lisaput.py" "$tmpl" "$OUT/$slug.dc42" --replace $pairs > "$OUT/floppy.log" 2>&1 ||
         { cat "$OUT/floppy.log" >&2; exit 1; }
     $py "$here/lisafs.py" "$OUT/$slug.dc42" get "{T$TOOL}Obj" "$OUT/check.obj"
     cmp -s "$OUT/check.obj" "$OUT/padded.obj" || { echo "lisa-app: the floppy does not hold the program" >&2; exit 1; }
@@ -171,7 +223,8 @@ do_test() {
 
 case $cmd in
 build) do_build ;;
-floppy) do_build; do_floppy ;;
-test) do_build; do_floppy; do_test ;;
-all) do_build; do_floppy; do_test ;;
+phrase) do_phrase ;;
+floppy) rm -f "$OUT/tool.phrase"; do_build; do_floppy ;;
+test) rm -f "$OUT/tool.phrase"; do_build; do_floppy; do_test ;;
+all) rm -f "$OUT/tool.phrase"; do_build; do_floppy; do_test ;;
 esac

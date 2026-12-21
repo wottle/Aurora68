@@ -9249,12 +9249,17 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      all of it on 1000 Miles, the build itself about ten. The seven units compiled with no error; the 25,436 bytes of code are those of the Workshop's
      own build, byte for byte (the object's two name tables are 300 bytes shorter; they are not code). A compile error stops it with the compiler's words;
      so do 32 KB of globals and a code segment past 32,767 bytes.
-   - `floppy` puts the program on a copy of the last release's floppy (its phrase file and its icon are the template's: the Lisa's Alert tool, which
-     makes the phrase file, is not run here, and nothing makes the icon), padded to the length the template gave it, since `lisaput.py` replaces a
-     file on a floppy only by one of the same length. `check_dc42.py` says OK.
+   - `phrase` (from `PHRASE_SRC`) makes the phrase file with the Workshop's own `Alert` tool: its program is on the Workshop's ninth disk, copied with the
+     source onto a copy of the Workshop's ProFile, and run in lisarun by a typing script (`R`, `ALERT`, the source, `{T202}`), seconds of the Lisa's
+     time. For 1000 Miles' source the file is the Workshop-built floppy's `{T202}PHRASE` byte for byte (5,647 bytes).
+   - `floppy` puts the program and the phrase file on a copy of the last release's floppy (its icon is the template's; nothing makes the icon), each
+     padded with zeros to the length the template gave it, since `lisaput.py` replaces a file on a floppy only by one of the same length; a file
+     longer than its place stops the build. `check_dc42.py` says OK. With "Scores" relabelled "Pts" in the phrase source the phrase file is 3 bytes
+     shorter, is padded, and the Lisa shows "Pts".
    - `test` puts the floppy in the drive of a Lisa on the stock Office System in lisarun (`lisa-software.sh`), the icon carried to the hard disk, the tool
      opened, and compares its screen with a reference. On 1000 Miles, against the screen of the Workshop-built floppy: 0 pixels differ; with the deck's
      back tile drawn black instead of gray, 4,633 do and the test fails. (`lisa-software.sh`'s own verdict reads the menu bar and takes any tool with a
      bar of its own for a Lisa that went down, the Workshop's floppy included: only its screen is used.)
-   Not done: the phrase file and icon from source, a floppy with more room than the template's, a test on the Aurora68 disk at 1024 by 768.
+   Not done: the icon from source, a floppy with more room than the template's (a blank one Lisa OS initialises, section 56.3 of docs/28), a test on the
+   Aurora68 disk at 1024 by 768.
    The reference screen shows Apple's Office System around the tool: keep it out of a public repository, or compare a region of it (`REGION=`).
