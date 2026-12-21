@@ -110,3 +110,12 @@ file SOURCE/STARASM1.TEXT
 # first 2 MB as a Lisa has them; with the mode on it drew into the added memory and the screen stood still
 before 433 1 c2f51e06740f9269
 |        tst.b   $FCE0E0                 ;the wide machine: its mode off, the prom finds a Lisa's 2 MB
+
+file SOURCE/VMSTUFF.TEXT
+
+# VM, the file system's page cache, refuses a buffer past 16 MB. The wide machine's window on physical memory begins
+# there, and a code segment read in through it, from pages the cache still holds (a program the Desktop Manager has
+# just updated), came back as error 809 (E_VM_ARG_BAD): Check_CodeSwap then aborted the new process, and the Desktop
+# Manager waited for it for ever (the "Just a moment, please..." that Lisa Store's updates ended in).
+at 1091 1 231ab8b771949a84
+|        and (address>=0) and (address+length<=33554432)  (* the end of the wide machine's window *)
