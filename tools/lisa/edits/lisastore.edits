@@ -5,11 +5,15 @@
 
 file APDM/DESK.TEXT
 
-after 538 1 805d5044e523c7a3
-|     updPend:            BOOLEAN;  { LisaNet: an update (LNUPD) waits for its tool to finish }
+at 102 1 e607560b606de71a
+|       version = '  Release 3.2b';  { Put two spaces before the first character }
+
+after 536 1 e3b0c44298fc1c14
+| VAR updPend:            BOOLEAN;  { LisaNet: an update (LNUPD) waits for its tool to finish }
 |     updTool:            LONGINT;  { LisaNet: its tool number }
 |     updPath:            Pathname; { LisaNet: its bundle file }
 |     updHdl:             hFilerExt; { LisaNet: the asking tool's record for an update's percent, or NIL }
+|
 
 after 724 1 2d68eae0a598fab8
 |   FORWARD;
@@ -43,14 +47,14 @@ at 3275 1 5c74bf46b4155284
 |                   IF NOT LnDeskActive THEN EXIT(DoCatalogEvent);   { it comes back once the Desk is }
 |                   DoDupIcon (err, paramHdl, theName);
 |                   END;
-|   fcMakeTool:     IF paramHdl^^.theDf < 0 THEN    { LisaNet: a probe: say what this Desk can do }
+|   fcMakeTool:     IF paramHdl^^.theDf = -1 THEN   { LisaNet: a probe: say what this Desk can do }
 |                      BEGIN
 |                      err := 0;
-|                      theName := 'LISANET 1 MAKE UPDATE DUPICON';
+|                      theName := 'LISANET 1 MAKE UPDATE UPDBUN DUPICON';
 |                      END
 |                   ELSE BEGIN      { LisaNet: install a Lisa Store bundle }
 |                   IF NOT LnDeskActive THEN EXIT(DoCatalogEvent);   { it comes back once the Desk is }
-|                   IF paramHdl^^.theDf > 0 THEN   { LisaNet: update that installed tool }
+|                   IF (paramHdl^^.theDf > 0) OR (paramHdl^^.theDf = -2) THEN   { LisaNet: update an installed tool }
 |                      BEGIN
 |                      DoUpdTool (err, paramHdl);
 |                      theName := '';

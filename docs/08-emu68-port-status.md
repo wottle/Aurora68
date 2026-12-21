@@ -9237,3 +9237,14 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
    Verified on the PC at 15 and 128 MB with the same script: Lisa Store 1.10 opens after the update ("Lisa Store is updated to version 1.10.").
    Not yet run on a Pi. The theory in the owner's hand-off (`docs/aurora68-handoff-update-hang.md` of the Lisa Store repository: the memory edits' 32-bit
    records, or the order of freeing a loaded program) was not the cause: the free chain and the regions' records were not touched by it.
+
+203. **The Desktop Manager of the owner's Office System 3.2b: tool numbers over 32767, and the label (21 December 2026, branch `lisa-store`).**
+   `tools/lisa/lisa-store-sync.sh` brought in the owner's `acdea0e` and the label `Release 3.2b` (his source, `version = '  Release 3.2b'`): `fcMakeTool` with
+   `theDf = -2` updates the tool named in the bundle's header (tool numbers above 32767, LisaCheckers 419317 and the other GyroPilot programs, do not fit in
+   `theDf`), and the probe (`theDf = -1`) answers `LISANET 1 MAKE UPDATE UPDBUN DUPICON`, which Lisa Store reads before it offers Update or Reinstall for such a
+   tool (`LSTORE-MAIN` `ShowState`, revision M). The sync failed at first: the owner's Desk repeats one of Apple's lines (`IF activeProcess <> filerProcess
+   THEN ... EXIT`) in two places of `DoCatalogEvent`, and a rule may hold none of Apple's lines. `tools/lisa/lisa-store-norm.py` now turns those two blocks
+   into a call of `LnDeskActive` (a function of ours at the head of `APDM-LNDUP`), and turns the owner's joined `VAR` declaration back into his own `VAR`
+   block with Apple's two lines taken from Apple's file at sync time, so a new sync runs by itself. Checked in lisarun on the rebuilt disk (the live feed):
+   the Desktop Manager reads `Release 3.2b` and holds `UPDBUN`; LisaCheckers (419317) installs from the Store; with its entry gone from the Store's
+   `{T204}VERSIONS` the button reads Reinstall, and clicking it ends "LisaCheckers is updated."

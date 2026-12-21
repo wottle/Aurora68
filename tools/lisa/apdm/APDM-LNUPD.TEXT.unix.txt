@@ -1,7 +1,8 @@
 { LisaNet addition (personal, educational build; not Apple's).  Updates a tool
   that is already installed from a Lisa Store bundle, for Lisa Store's
   auto-update.  A tool cannot replace its own files while it runs, so the request
-  (fcMakeTool with theDf = the tool number) only checks the bundle and remembers
+  (fcMakeTool with theDf = the tool number, or -2 for the bundle's own tool: tool
+  numbers above 32767 do not fit in theDf) only checks the bundle and remembers
   it; the Desk's main loop calls TryUpdTool after every event, and the files are
   replaced once the tool's process has gone.  The tool's catalog entry stays, so
   its icon keeps its place.  Only the tool's own files are replaced: stationery,
@@ -14,10 +15,10 @@
 
 {$S flrCopy }
 PROCEDURE DoUpdTool (VAR err: INTEGER; paramHdl: hFilerExt);
-{ fcMakeTool with theDf > 0.
+{ fcMakeTool with theDf > 0, or theDf = -2.
     thePrefix  in:  the bundle file's pathname.  It must hold the tool numbered
                     theDf, and that tool must be on the startup disk.
-    theDf      in:  the tool number.
+    theDf      in:  the tool number, or -2: the tool named in the bundle's header.
     err        out: 0: the update will be made when the tool has finished;
                     9723: not a bundle, or without the tool numbered theDf;
                     9725: that tool is not on the startup disk;
@@ -35,13 +36,10 @@ VAR  blk:     PACKED ARRAY [0..511] OF CHAR;
      nObjs:   INTEGER;
      n, k:    INTEGER;
      found:   BOOLEAN;
+     want:    LONGINT;
 BEGIN
 {$IFC flrDebug } IF trcCalls THEN ALogCall; {$ENDC};
-IF updPend AND (paramHdl^^.theDf <> updTool) THEN
-   BEGIN
-   err := 9726;                                   { one at a time }
-   EXIT (DoUpdTool);
-   END;
+want := paramHdl^^.theDf;
 Open (err, paramHdl^^.thePrefix, ref, [dRead]);
 IF err > 0 THEN EXIT (DoUpdTool);
 Read_Data (err, ref, ORD(@blk), 512, actual, sequential, 0);
@@ -58,7 +56,8 @@ IF err <= 0 THEN
    pi := POINTER(ORD(@blk) + 14);                 { not documents only }
    IF ODD(pi^) THEN err := 9723;
    pl := POINTER(ORD(@blk) + 16);                 { the tool asked for }
-   IF pl^ <> paramHdl^^.theDf THEN err := 9723;
+   IF want = -2 THEN want := pl^;
+   IF (want <= 0) OR (pl^ <> want) THEN err := 9723;
    END;
 found := FALSE;                                   { one of the objects is that tool }
 n := 0;
@@ -72,18 +71,23 @@ WHILE (err <= 0) AND (n < nObjs) DO
          n := n + 1;
          pi := POINTER(ORD(@blk) + k * 256);
          pl := POINTER(ORD(@blk) + k * 256 + 12);
-         IF pi^ IN toolSet THEN IF pl^ = paramHdl^^.theDf THEN found := TRUE;
+         IF pi^ IN toolSet THEN IF pl^ = want THEN found := TRUE;
          END;
    END;
 IF (err <= 0) AND NOT found THEN err := 9723;
 Close_Object (e, ref);
 IF err > 0 THEN EXIT (DoUpdTool);
-IF NOT ObjInCat (bootVol, '', toolSet, paramHdl^^.theDf, pCatRec) THEN
+IF updPend AND (want <> updTool) THEN
+   BEGIN
+   err := 9726;                                   { one at a time }
+   EXIT (DoUpdTool);
+   END;
+IF NOT ObjInCat (bootVol, '', toolSet, want, pCatRec) THEN
    BEGIN
    err := 9725;
    EXIT (DoUpdTool);
    END;
-updTool := paramHdl^^.theDf;
+updTool := want;
 IF paramHdl^^.theOffset = 1 THEN updHdl := paramHdl   { the tool keeps this record for the percent }
 ELSE updHdl := NIL;
 updPath := paramHdl^^.thePrefix;

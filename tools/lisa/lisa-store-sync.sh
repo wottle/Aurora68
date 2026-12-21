@@ -40,14 +40,24 @@ if [ -z "$new" ]; then
     echo "lisa-store-sync: no APDM-LN*.TEXT.unix.txt in $from" >&2
     exit 2
 fi
-python3 -I "$top/tools/lisa/lisarules.py" "$src/APPS/APDM/$desk" "$from/APDM-DESK.TEXT.unix.txt" APDM/DESK.TEXT \
+# Aurora68's rules may hold none of Apple's lines, and the owner's Desk repeats one in two places: lisa-store-norm.py
+# turns those into a call of LnDeskActive, which goes at the head of APDM-LNDUP (below)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+python3 -I "$top/tools/lisa/lisa-store-norm.py" desk "$from/APDM-DESK.TEXT.unix.txt" "$tmp/APDM-DESK.TEXT.unix.txt" \
+    "$src/APPS/APDM/$desk"
+python3 -I "$top/tools/lisa/lisarules.py" "$src/APPS/APDM/$desk" "$tmp/APDM-DESK.TEXT.unix.txt" APDM/DESK.TEXT \
     --title "lisastore.edits - the owner's Office System 3.2: the Desktop Manager's calls of tools/lisa/apdm" \
     > "$top/tools/lisa/edits/lisastore.edits.new"
 mv "$top/tools/lisa/edits/lisastore.edits.new" "$top/tools/lisa/edits/lisastore.edits"
 mkdir -p "$top/tools/lisa/apdm"
 rm -f "$top"/tools/lisa/apdm/APDM-*.TEXT.unix.txt
 for f in $new; do
-    cp "$from/$f" "$top/tools/lisa/apdm/$f"
+    if [ "$f" = APDM-LNDUP.TEXT.unix.txt ]; then
+        python3 -I "$top/tools/lisa/lisa-store-norm.py" lndup "$from/$f" "$top/tools/lisa/apdm/$f"
+    else
+        cp "$from/$f" "$top/tools/lisa/apdm/$f"
+    fi
 done
 # the ed scripts beside the rules (tools/lisa/patches), which the build checks are in step with them
 python3 -I "$top/tools/lisa/lisapatch.py" export > /dev/null
