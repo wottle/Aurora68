@@ -58,8 +58,8 @@ python3 tools/lisa/lisapatch.py list
 | `clock-years` | 3 | The Clock's year field takes 21 to 36 (with `years`) |
 | `clock-from` | 3 | The Clock's year field for the years chosen (with `years-from`) |
 | `cpu020` | 19 | A kernel for a 68020 or 68030 (not for a 68000, and see the reference) |
-| `mem` | 8 | 3 to 15 MB of memory, on Aurora68's emulated Lisa only |
-| `mem128` | 50 | 16 to 128 MB, on Aurora68's emulated Lisa only (in `mem`'s place) |
+| `mem` | 9 | 3 to 15 MB of memory, on Aurora68's emulated Lisa only |
+| `mem128` | 51 | 16 to 128 MB, on Aurora68's emulated Lisa only (in `mem`'s place) |
 | `bigdisk` | 1 | The ProFile driver takes a drive of up to 262,136 blocks (128 MB) at its word |
 | `desktop` | 25 | The kernel and low-level drivers take a screen larger than 720 by 364 when the machine offers one |
 | `desktop-lib` | 19 | The first system library (LisaGraf, the Window Manager) draws on the screen the drivers report |

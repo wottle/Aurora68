@@ -1,0 +1,3 @@
+1091c
+       and (address>=0) and (address+length<=150994944)  (* the end of the wide machine's window *)
+.

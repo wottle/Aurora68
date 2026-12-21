@@ -9221,3 +9221,19 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
    rising is a sleep nothing wakes. In the owner's two later sessions (about ten minutes each, the speed at 8x) there was no stall and `ahead 0 ms` with the
    wake count rising throughout. `-DPSMAC_PI4_LED=ON` (a debugging build, not for a Pi 3) makes core 2 pulse the green ACT LED, once a second, with which
    cores are standing still: 1 all moving, +1 the Lisa's clock, +2 core 1 (USB), +4 core 3.
+
+201. **A program updated in place would not start afterwards: the file system's page cache refused the wide window (20 December 2026, branch `lisa-button`).**
+   Lisa Store's Update (its own, or another program's) ended with the new program's window drawn, the hourglass, "Just a moment, please..." and nothing
+   answering until a restart; after the restart the new program opened. Not on a real Lisa, LisaEm or the LisaFPGA, and not with Apple's `system.os` or a
+   kernel built from source for 2 MB; on every kernel built for 3 MB and up (`mem.edits`, `mem128.edits`). Found by reproducing it on the PC
+   (`lisarun`, the live FujiNet feed through `tools/lisa/fujinet-check.sh`'s network, the self-update of Lisa Store 1.9 to 1.10, then opening it) and
+   bisecting the kernel: Apple's binary and the 2 MB source build ran it; 3, 4, 8, 15, 16 and 128 MB all hung, so it was not the 32-bit page numbers of
+   `mem128.edits`. An instruction trace from the last disk read showed the new process made, its first code segment swapped in, `Check_CodeSwap`
+   (MM3) failing and aborting the process, and the Desktop Manager left waiting for it. In that check `error` was 809, `E_VM_ARG_BAD`
+   (`SOURCE/VMSTUFF.TEXT`), from `VM`, the file system's page cache: it refuses a buffer address past 16,777,216 (`address+length<=16777216`), and the
+   wide machine's window on physical memory, through which a code segment is read in, begins at `$1000000`. A read served from cached pages (a file the
+   Desktop Manager has just written) goes through `VM`; one from the disk does not, which is why only a program just updated failed, and not after a restart.
+   The fix is one rule in each of `edits/mem.edits` (limit 32 MB) and `edits/mem128.edits` (the end of the window, 144 MB): `VMSTUFF.TEXT` line 1091.
+   Verified on the PC at 15 and 128 MB with the same script: Lisa Store 1.10 opens after the update ("Lisa Store is updated to version 1.10.").
+   Not yet run on a Pi. The theory in the owner's hand-off (`docs/aurora68-handoff-update-hang.md` of the Lisa Store repository: the memory edits' 32-bit
+   records, or the order of freeing a loaded program) was not the cause: the free chain and the regions' records were not touched by it.
