@@ -22,6 +22,12 @@ An Apple Lisa mode is being designed on the branch `lisa` only (13 December 2026
 (`emu68/src/psmac/psmac_lisa.c`, section 11: ROMs in the initramfs container, F12 speed panel, `lisa.speed=`). LisaEm (GPL-3) and LisaFPGA (no
 licence) are for reading only; the Lisa OS source at the CHM is study-only and never copied in; Lisa ROMs are the user's.
 
+Building a Lisa *application* on the Mac is on the branch `lisa-app`: `tools/lisa/lisa-app.sh` (compile with the
+cross compiler, phrase file, release floppy, screen test in `lisarun`), configured by a `lisa-app.conf` in the
+app's own folder; `docs/08-emu68-port-status.md` item 202. `lisaput.py` puts files on Lisa disk and floppy images.
+To chase a Lisa OS bug without a Pi, run it in `lisarun` with `.lsc` scripts and a rebuilt kernel
+(`lisa-osbuild.sh`, then `lisaput.py --replace system.os=`); items 201 to 203 show one worked through.
+
 ## The Power Macintosh (read this first)
 The Power Macintosh (developed as "AuroraPPC", merged into Aurora68 for 0.21) sits beside the 68k machine in this
 tree. The goal is Mac OS 9.2.2 on the SE through an emulated Power Macintosh G3 desktop (Beige G3, PowerPC
