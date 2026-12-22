@@ -35,8 +35,9 @@
 #   lisaput.py IMAGE OUT NAME=FILE ...        IMAGE with the files added, as OUT (IMAGE is not changed)
 #   lisaput.py IMAGE OUT --list LIST          the same for each "NAME<tab>FILE" line of LIST
 #   lisaput.py IMAGE OUT --replace NAME=FILE  new contents for a file already there (in place when the length is
-#                                             the same; otherwise in new pages, the old ones freed; on a
-#                                             floppy image only when the length is the same)
+#                                             the same; otherwise in new pages, the old ones freed), a ProFile
+#                                             or a floppy
+#   ... --delete NAME                         after the files: NAME removed (its pages freed)
 #   ... --volume-name NAME                    the volume's name (up to 32 characters)
 #   ... --tool-label NAME=TITLE               after the files: the desktop's label on a tool's program file
 #                                             ({Tn}obj), which is where the Office System's desktop reads the
@@ -466,6 +467,54 @@ class Volume(lisafs.LisaVolume):
                     return
         raise PutError('file %d has no catalog record' % sfile)
 
+    def delete(self, name):
+        """Removes a file: its pages (the hint page too) are freed, its s-list entry is cleared and its catalog
+        record taken out. The freed pages keep their tags, as Lisa OS leaves them (21 December 2026, so a release
+        floppy need not carry the build disk's own data files)."""
+        found = [f for f in self.catalog() if f[0].lower() == name.lower()]
+        if not found:
+            raise PutError('no file "%s" on the volume' % name)
+        sfile = found[0][1]
+        self.remove_record(sfile)
+        bm = self.bitmap()
+        freed = 0
+        for b in range(self.blocks):
+            p = self.block_page.get(b)
+            if p is not None and self.file_id(b) in (sfile, -sfile) and bm[p >> 3] >> (p & 7) & 1:
+                bm[p >> 3] &= ~(1 << (p & 7)) & 0xff
+                freed += 1
+        self.set_bitmap(bm)
+        self.mddf_set(186, '>i', struct.unpack('>i', self.page_bytes(0)[186:190])[0] + freed)
+        self.set_slist_entry(sfile, (0, 0, 0, 0))
+        m = self.page_bytes(0)
+        self.mddf_set(176, '>h', struct.unpack('>h', m[176:178])[0] - 1)
+        if hasattr(self, 'used'):
+            del self.used
+        self.read_mddf()
+        return sfile
+
+    def remove_record(self, sfile):
+        """The catalog leaf record of file sfile taken out. In a catalog of one node (a floppy's) any record; in a
+        deeper one only a record that is not its node's first (the index above names the first)."""
+        depth = struct.unpack('>h', self.page_bytes(0)[306:308])[0]
+        for b in range(self.blocks):
+            p = self.block_page.get(b)
+            if p is None or self.file_id(b) != self.root_sfile or self.page(b) % 4 or not self.page_in_use(p):
+                continue
+            node = self.read_node(p)
+            count, prior, nxt, kind, check = self.node_desc(node)
+            if kind != 0 or not 0 <= count <= 200:
+                continue
+            records = self.node_records(node)
+            for i, r in enumerate(records):
+                if len(r) >= KEY + 28 and r[KEY] == 3 and struct.unpack('>h', r[KEY + 2:KEY + 4])[0] == sfile:
+                    if depth > 1 and i == 0:
+                        raise PutError('file %d is the first of a node in a deep catalog: not removed' % sfile)
+                    del records[i]
+                    self.write_node(p, self.build_node(records, prior, nxt, kind, check))
+                    return
+        raise PutError('file %d has no catalog record' % sfile)
+
     def set_volume_name(self, name):
         """The volume's name (15 December 2026, for the LisaTCP test floppy): the MDDF's volname, a length byte
         at 12 and up to 32 characters after it, where lisafs.py reads it."""
@@ -512,43 +561,6 @@ def checksum42(data):
     return total
 
 
-def replace_on_floppy(src, dst, pairs):
-    """New contents of the same length for files on a floppy image (12-byte tags): each file's data blocks
-    are rewritten where they are; tags, catalog and dates stay. Returns (name, bytes, file) of each."""
-    vol = lisafs.LisaVolume(src)
-    with open(src, 'rb') as f:
-        image = bytearray(f.read())
-    files = vol.catalog()
-    done = []
-    for name, path in pairs:
-        with open(path, 'rb') as f:
-            data = f.read()
-        found = [x for x in files if x[0].lower() == name.lower()]
-        if not found:
-            raise PutError('no file "%s" on the volume' % name)
-        sfile, length = found[0][1], found[0][4]
-        if length != len(data):
-            raise PutError('"%s" is %d bytes on the floppy and the new contents %d: on a floppy only contents '
-                           'of the same length can be put in' % (name, length, len(data)))
-        pages = 0
-        for b in range(vol.blocks):
-            if vol.file_id(b) == sfile:
-                rel = vol.page(b)
-                chunk = data[rel * 512:(rel + 1) * 512]
-                if not chunk:
-                    continue                    # a block of the file past its end
-                image[84 + b * 512:84 + (b + 1) * 512] = chunk + bytes(512 - len(chunk))
-                pages += 1
-        if pages != (length + 511) // 512:
-            raise PutError('"%s" has %d blocks on the floppy, not %d' % (name, pages, (length + 511) // 512))
-        done.append((name, len(data), sfile))
-    struct.pack_into('>I', image, 72, checksum42(image[84:84 + vol.blocks * 512]))
-    with open(dst + '.part', 'wb') as f:
-        f.write(image)
-    os.replace(dst + '.part', dst)
-    return done
-
-
 def main(argv):
     if len(argv) < 4:
         sys.stderr.write('usage: lisaput.py IMAGE OUT NAME=FILE ... | --list LIST | --replace NAME=FILE ...\n')
@@ -562,6 +574,14 @@ def main(argv):
             sys.stderr.write('lisaput: --tool-label NAME=TITLE\n')
             return 2
         labels.append(rest[at + 1].split('=', 1))
+        del rest[at:at + 2]
+    deletes = []
+    while '--delete' in rest:
+        at = rest.index('--delete')
+        if at + 1 >= len(rest):
+            sys.stderr.write('lisaput: --delete NAME\n')
+            return 2
+        deletes.append(rest[at + 1])
         del rest[at:at + 2]
     volname = None
     if '--volume-name' in rest:
@@ -588,16 +608,15 @@ def main(argv):
             name, path = item.split('=', 1)
             pairs.append((name, path))
     try:
-        if replace and lisafs.LisaVolume(argv[1]).tag_bytes == 12:
-            for name, size, sfile in replace_on_floppy(argv[1], argv[2], pairs):
-                print('%-32s %8d bytes, file %d (replaced on the floppy)' % (name, size, sfile))
-            return 0
         vol = Volume(argv[1])
         for name, path in pairs:
             with open(path, 'rb') as f:
                 data = f.read()
             sfile = vol.overwrite(name, data) if replace else vol.put(name, data)
             print('%-32s %8d bytes, file %d%s' % (name, len(data), sfile, ' (replaced)' if replace else ''))
+        for name in deletes:
+            sfile = vol.delete(name)
+            print('%-32s deleted (file %d)' % (name, sfile))
         for name, title in labels:
             vol.set_tool_label(name, title)
             print('%-32s labelled "%s"' % (name, title))

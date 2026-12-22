@@ -17,7 +17,7 @@
 # knows the ten by name.
 #
 #   tools/lisa/lisa-software.sh --roms DIR --profile FILE --pm FILE --desktop FILE --software DIR --out DIR
-#                               [--cpu 68020|68030] [--ram N] [--years stand-in] [--speed N] [--one-by-one] [--no-open-check]
+#                               [--cpu 68020|68030] [--ram N] [--years stand-in] [--speed N] [--one-by-one] [--no-open-check] [--any-menu]
 #   tools/lisa/lisa-software.sh --list DIR [--stage DIR]
 #
 # --profile and --pm are the Office System's ProFile and its parameter memory (the one-command build's
@@ -67,7 +67,7 @@
 # Nothing of Apple's or anyone else's is in this repository, and nothing made here may be passed on.
 set -e
 top=$(cd "$(dirname "$0")/../.." && pwd)
-roms= profile= pm= desktop= software= out= speed=16 cpu=68000 ram=2 years=real list= stage= onebyone= noopen=
+roms= profile= pm= desktop= software= out= speed=16 cpu=68000 ram=2 years=real list= stage= onebyone= noopen= anymenu=
 while [ $# -gt 0 ]; do
     case "$1" in
     --list) list=$2; shift 2 ;;
@@ -81,6 +81,7 @@ while [ $# -gt 0 ]; do
     --speed) speed=$2; shift 2 ;;
     --one-by-one) onebyone=1; shift ;;
     --no-open-check) noopen=1; shift ;;
+    --any-menu) anymenu=--any-menu; shift ;;     # tools with menu bars of their own (lisa-app.sh)
     --cpu) cpu=$2; shift 2 ;;
     --ram) ram=$2; shift 2 ;;
     --years) years=$2; shift 2 ;;
@@ -217,7 +218,7 @@ openone() {     # openone NUMBER DISK: the copy opened from a copy of $out/batch
         OUT="$odir" DESKTOP="$out/installed-desktop.pbm" "$lisarun" --hi "$hi" --lo "$lo" --io "$io" \
             --prom "$prom" --profile "$odir/open.dc42" --pm "$odir/open-pm.bin" --date now --speed "$speed" \
             $runopts --script "$odir/open.lsc" --screen "$odir/open-last.pbm" > "$odir/open.log" 2>&1; then
-        verdict=$($py "$t/lisasoft.py" opened "$out/installed-desktop.pbm" "$odir/opened.pbm") || verdict=unchecked
+        verdict=$($py "$t/lisasoft.py" opened "$out/installed-desktop.pbm" "$odir/opened.pbm" $anymenu) || verdict=unchecked
     fi
     rm -f "${odir:?}/open.dc42" "${odir:?}/open-pm.bin"
     echo "$verdict" > "$odir/verdict"
@@ -422,7 +423,7 @@ while IFS="$tab" read -r kind a b c d e tie; do
             OUT="$dir" DESKTOP="$out/installed-desktop.pbm" "$lisarun" --hi "$hi" --lo "$lo" --io "$io" \
                 --prom "$prom" --profile "$dir/open.dc42" --pm "$dir/open-pm.bin" --date now --speed "$speed" \
                 $runopts --script "$dir/open.lsc" --screen "$dir/open-last.pbm" > "$dir/open.log" 2>&1; then
-            verdict=$($py "$t/lisasoft.py" opened "$out/installed-desktop.pbm" "$dir/opened.pbm") ||
+            verdict=$($py "$t/lisasoft.py" opened "$out/installed-desktop.pbm" "$dir/opened.pbm" $anymenu) ||
                 verdict=unchecked
         fi
         rm -f "$dir/open.dc42" "$dir/open-pm.bin"

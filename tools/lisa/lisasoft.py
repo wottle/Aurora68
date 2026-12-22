@@ -578,15 +578,22 @@ def try_script(profile, path):
     return out
 
 
-def opened(desktop, screen):
+def opened(desktop, screen, any_menu=False):
     """'opened', 'refused' or 'down', from a screen and the picture of the desktop: the menu bar's rows, left
-    of where the desktop's fourth menu begins (the first 16 pixels may hold the pointer) and right of it"""
+    of where the desktop's fourth menu begins (the first 16 pixels may hold the pointer) and right of it.
+    any_menu (--any-menu): for a tool with a menu bar of its own, as lisa-app.sh tests them. Every tool keeps
+    the Desk menu, so only its columns must match ('down' otherwise: a Lisa that failed has none); a bar that is
+    the desktop's altogether means the tool did not open."""
     def bar(path):
         data = open(path, 'rb').read()
         if not data.startswith(b'P4\n720 364\n') or len(data) != 11 + 90 * 364:
             raise ValueError('%s is not a 720 by 364 PBM' % path)
         return [data[11 + 90 * row:11 + 90 * row + 90] for row in range(14)]
     was, now = bar(desktop), bar(screen)
+    if any_menu:
+        if any(a[2:7] != b[2:7] for a, b in zip(was, now)):
+            return 'down'
+        return 'refused' if all(a[2:] == b[2:] for a, b in zip(was, now)) else 'opened'
     if any(a[2:24] != b[2:24] for a, b in zip(was, now)):
         return 'down'
     if all(a[24:] == b[24:] for a, b in zip(was, now)):
@@ -620,8 +627,8 @@ def main(argv):
         if len(argv) == 4 and argv[1] == 'try':
             print('\n'.join(try_script(argv[2], argv[3])))
             return 0
-        if len(argv) == 4 and argv[1] == 'opened':
-            print(opened(argv[2], argv[3]))
+        if len(argv) in (4, 5) and argv[1] == 'opened':
+            print(opened(argv[2], argv[3], argv[4:] == ['--any-menu']))
             return 0
         if len(argv) == 4 and argv[1] == 'tied':
             volume = lisafs.LisaVolume(argv[2])

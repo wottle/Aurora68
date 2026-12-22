@@ -9260,6 +9260,12 @@ WiFi first; docs/12 orders the bring-up and supersedes the hardware items below.
      opened, and compares its screen with a reference. On 1000 Miles, against the screen of the Workshop-built floppy: 0 pixels differ; with the deck's
      back tile drawn black instead of gray, 4,633 do and the test fails. (`lisa-software.sh`'s own verdict reads the menu bar and takes any tool with a
      bar of its own for a Lisa that went down, the Workshop's floppy included: only its screen is used.)
-   Not done: the icon from source, a floppy with more room than the template's (a blank one Lisa OS initialises, section 56.3 of docs/28), a test on the
+   Not done: the icon from source, a floppy for an app with no release yet (a blank one Lisa OS initialises, section 56.3 of docs/28), a test on the
    Aurora68 disk at 1024 by 768.
+   The same day, from Lisa Store's session, the second app (tool 204): the units, link order and libraries are now read from the app's own
+   COMP and LINK exec files (with SYS2LIB linked both apps' programs are the Workshop's byte for byte; without it the unit and shared-segment lists
+   were 300 bytes shorter); `lisaput.py --replace` reallocates on a floppy too, and writes only blocks in use (a dragged floppy holds stale copies of
+   a file's blocks, which the old same-length path counted); `--delete` removes a file, and the config's `DROP=` uses it (a floppy dragged from the
+   build disk carried that disk's VERSIONS to every user); `test --floppy FILE` and `REF_FLOPPY=`; `lisa-software.sh --any-menu` (a tool with its own
+   menu bar no longer reads as a Lisa that went down).
    The reference screen shows Apple's Office System around the tool: keep it out of a public repository, or compare a region of it (`REGION=`).
