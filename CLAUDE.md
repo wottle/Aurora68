@@ -28,6 +28,39 @@ app's own folder; `docs/08-emu68-port-status.md` item 202. `lisaput.py` puts fil
 To chase a Lisa OS bug without a Pi, run it in `lisarun` with `.lsc` scripts and a rebuilt kernel
 (`lisa-osbuild.sh`, then `lisaput.py --replace system.os=`); items 201 to 203 show one worked through.
 
+## Other Pis for the Lisa mode: the Zero 2 W and the Pi 400 (looked into 23 December 2026, neither run)
+From reading the code and the docs only; nobody here has run the Lisa mode on either board. It has run on a Pi 3A+,
+3B and 4B. The Pi 5 is not supported.
+
+**Zero 2 W** (RP3A0, the Pi 3's family, 1.0 GHz, 512 MB): the kernel already knows it, and it may boot as it is.
+- In place: board type 0x12, both WiFi chips (43436 and 43436s; `get-firmware.sh` fetches both and the device tree),
+  low-speed USB devices on the root port, `[pi02]` in `release/config.txt`. `docs/08` item 60 is the record.
+- The nearest evidence is the 3A+, also 512 MB with one USB port: it runs the Lisa with `lisa.ram=128` and a 100 MB
+  ProFile, with no memory left to take in a whole ProFile image by remote control (patches and floppies work;
+  `docs/28-lisa.md` section 82). A smaller `lisa.ram` should leave room.
+- Expect about 17% less speed than a 3B (1.0 against 1.2 GHz; not measured). 2.4 GHz WiFi only, mini-HDMI, one
+  micro-USB data port (OTG adapter, and a hub or one receiver for keyboard and mouse), header to be soldered on.
+- Least certain: USB on the root port and the WiFi, neither of which QEMU can show.
+
+**Pi 400** (BCM2711, as the Pi 4B, 1.8 GHz, 4 GB): needs a kernel with the `pi4` branch's work. Untried.
+- In place: board type 0x13 for the name, the wired port and the WiFi files; the xHCI driver starts on any Cortex-A72
+  (`psmac_is_pi4`) and asks the VideoCore to reload the VL805's firmware (mailbox tag 0x30058); `get-firmware.sh`
+  fetches `bcm2711-rpi-400.dtb`.
+- To check: which WiFi chip it has. `alice_net.c` has names for the 43456, but only the `4-compute-module` and plain
+  ones, and `get-firmware.sh` does not fetch any 43456 files.
+- Out of its keyboard: the board is long and thin with its ports along one edge, and it needs its heatsink or another.
+  No published size was found (the whole keyboard is 286 x 122 x 23 mm), so measure one before designing a case; a
+  case made for the 85 x 56 mm boards will not take it. No power button (Fn+F10 on its own keyboard): it should start
+  when USB-C power is applied. Test it in its keyboard before taking it apart.
+
+**The lisa-mini-pi launcher's dual boot** refuses both boards (the model checks in `scripts/aurora68-install.sh` and
+`software/lisa-pi-launcher/aurora68-boot.sh`): each needs its model, device tree and WiFi files added there. On a
+Zero 2 W it is also unknown whether the firmware honours the one-time `0 tryboot` restart (a 3B and a 4B do).
+A launcher with a few cards only (Aurora68, Mac OS 7, perhaps the Apple II) looks possible in its 512 MB, but
+`provision.sh` has no option to leave out LisaEm, and most cards have no `only_if` to hide them when not installed.
+
+**First step on either board:** a standalone Aurora68 card (no Linux), then the keyboard and mouse, WiFi, and speed.
+
 ## The Power Macintosh (read this first)
 The Power Macintosh (developed as "AuroraPPC", merged into Aurora68 for 0.21) sits beside the 68k machine in this
 tree. The goal is Mac OS 9.2.2 on the SE through an emulated Power Macintosh G3 desktop (Beige G3, PowerPC
